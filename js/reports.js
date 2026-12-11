@@ -386,9 +386,90 @@ export function exportExcelWorkbook(ctx) {
     ['Identified ECM Annual Savings', Math.round(ecm.totals.totalAnnualSavingsUsd), 'USD/yr'],
     ['Identified ECM Carbon Reduction', Number(ecm.totals.totalAnnualCarbonTco2e.toFixed(1)), 'tCO2e/yr']
   ];
-  window.XLSX.utils.book_append_sheet(wb, window.XLSX.utils.aoa_to_sheet(summaryAOA), '01_Executive_Summary');
+  const sumWs = window.XLSX.utils.aoa_to_sheet(summaryAOA);
+  sumWs['!cols'] = [{ wch: 38 }, { wch: 24 }, { wch: 16 }, { wch: 26 }];
+  window.XLSX.utils.book_append_sheet(wb, sumWs, '01_Executive_Summary');
 
-  // Sheet 2: Cleaned Utility Ledger
+  // Sheet 2: LIVE PIVOT TABLES (Facility x Scope & Monthly Trend x Scope with live Excel formulas!)
+  const pivotAOA = [
+    ['GridMetric — Live Formula-Driven Pivot Tables (Edit & Extend Freely in Excel)', '', '', '', '', '', ''],
+    ['Note: All Total and % Share cells below use live Excel formulas (=SUM / ratio). You can also insert a native Excel PivotTable from sheet "06_Cleaned_Ledger" or "09_PowerBI_Pivot_Fact".', '', '', '', '', '', ''],
+    [],
+    ['PIVOT TABLE 1: EMISSIONS (tCO2e) & SPEND BY FACILITY × GHG SCOPE', '', '', '', '', '', ''],
+    ['Facility / Site', 'Scope 1 (tCO2e)', 'Scope 2 (tCO2e)', 'Scope 3 (tCO2e)', 'Total tCO2e (Formula)', '% of Footprint', 'Utility Spend (USD)']
+  ];
+  const facStartRow = 6;
+  const facEndRow = facStartRow + Math.max(0, ghg.facilities.length - 1);
+  const facTotalRow = facEndRow + 1;
+  ghg.facilities.forEach((f, idx) => {
+    const r = facStartRow + idx;
+    pivotAOA.push([
+      f.facility,
+      Number(f.scope1.toFixed(2)),
+      Number(f.scope2.toFixed(2)),
+      Number(f.scope3.toFixed(2)),
+      { f: `SUM(B${r}:D${r})` },
+      { f: `IF(E${facTotalRow}>0,E${r}/$E$${facTotalRow},0)` },
+      Math.round(f.cost)
+    ]);
+  });
+  if (ghg.facilities.length > 0) {
+    pivotAOA.push([
+      'GRAND TOTAL',
+      { f: `SUM(B${facStartRow}:B${facEndRow})` },
+      { f: `SUM(C${facStartRow}:C${facEndRow})` },
+      { f: `SUM(D${facStartRow}:D${facEndRow})` },
+      { f: `SUM(E${facStartRow}:E${facEndRow})` },
+      { f: `SUM(F${facStartRow}:F${facEndRow})` },
+      { f: `SUM(G${facStartRow}:G${facEndRow})` }
+    ]);
+  }
+  pivotAOA.push([], ['PIVOT TABLE 2: MONTHLY EMISSIONS TREND (PERIOD × GHG SCOPE)', '', '', '', '', '', '']);
+  pivotAOA.push(['Reporting Month', 'Scope 1 (tCO2e)', 'Scope 2 (tCO2e)', 'Scope 3 (tCO2e)', 'Total tCO2e (Formula)', 'Electricity (kWh)', 'Utility Spend (USD)']);
+  const moStartRow = pivotAOA.length + 1;
+  ghg.monthly.forEach((m, idx) => {
+    const r = moStartRow + idx;
+    pivotAOA.push([
+      m.period,
+      Number(m.scope1.toFixed(2)),
+      Number(m.scope2.toFixed(2)),
+      Number(m.scope3.toFixed(2)),
+      { f: `SUM(B${r}:D${r})` },
+      Math.round(m.elecKwh),
+      Math.round(m.cost)
+    ]);
+  });
+  const moEndRow = moStartRow + Math.max(0, ghg.monthly.length - 1);
+  if (ghg.monthly.length > 0) {
+    pivotAOA.push([
+      'GRAND TOTAL',
+      { f: `SUM(B${moStartRow}:B${moEndRow})` },
+      { f: `SUM(C${moStartRow}:C${moEndRow})` },
+      { f: `SUM(D${moStartRow}:D${moEndRow})` },
+      { f: `SUM(E${moStartRow}:E${moEndRow})` },
+      { f: `SUM(F${moStartRow}:F${moEndRow})` },
+      { f: `SUM(G${moStartRow}:G${moEndRow})` }
+    ]);
+  }
+  const pivotWs = window.XLSX.utils.aoa_to_sheet(pivotAOA);
+  pivotWs['!cols'] = [{ wch: 36 }, { wch: 16 }, { wch: 16 }, { wch: 16 }, { wch: 20 }, { wch: 16 }, { wch: 18 }];
+  window.XLSX.utils.book_append_sheet(wb, pivotWs, '02_Pivot_Tables');
+
+  // Sheet 3: POWER QUERY (M) AUTOMATION SCRIPTS (All 5 pipeline queries + Pivot M query)
+  const pivotMCode = `let\n    Source = Excel.CurrentWorkbook(){[Name="CleanedLedger"]}[Content],\n    Grouped = Table.Group(Source, {"Facility", "Utility_Type"}, {\n        {"Total_Quantity", each List.Sum([Quantity]), type number},\n        {"Total_Spend_USD", each List.Sum([Cost_USD]), type number}\n    }),\n    Pivoted = Table.Pivot(Grouped, List.Distinct(Grouped[Utility_Type]), "Utility_Type", "Total_Quantity", List.Sum)\nin\n    Pivoted`;
+  const pqAOA = [
+    ['GridMetric — Ready-to-Paste Excel Power Query (M) Automation Scripts', '', ''],
+    ['How to run in Excel: Data tab -> Get Data -> From Other Sources -> Blank Query -> Advanced Editor -> Paste any M Code cell below -> Close & Load.', '', ''],
+    [],
+    ['Query_Name', 'What This Query Does', 'Power_Query_M_Code (Copy & Paste into Excel Advanced Editor)']
+  ];
+  pqSuite.forEach(q => pqAOA.push([q.id, q.description, q.code]));
+  pqAOA.push(['06_Pivot_Facility_x_Utility.pq', 'Groups the Cleaned Ledger by Facility & Utility Type and pivots it automatically inside Excel Power Query.', pivotMCode]);
+  const pqWs = window.XLSX.utils.aoa_to_sheet(pqAOA);
+  pqWs['!cols'] = [{ wch: 32 }, { wch: 46 }, { wch: 110 }];
+  window.XLSX.utils.book_append_sheet(wb, pqWs, '03_Power_Query_M_Code');
+
+  // Sheet 4 (kept as 02_Cleaned_Ledger -> now 06_Cleaned_Ledger after GHG/Scorecard, or keep ledger right here)
   const ledgerSheet = window.XLSX.utils.json_to_sheet(cleanedRows.map(r => ({
     Record_ID: r.id,
     Period: r.period,
@@ -402,7 +483,7 @@ export function exportExcelWorkbook(ctx) {
     Data_Status: r.data_status || 'Verified',
     Source_File: r.source_file
   })));
-  window.XLSX.utils.book_append_sheet(wb, ledgerSheet, '02_Cleaned_Ledger');
+  window.XLSX.utils.book_append_sheet(wb, ledgerSheet, '06_Cleaned_Ledger');
 
   // Sheet 3: Data Quality Issues
   const issuesSheet = window.XLSX.utils.json_to_sheet(issues.map(i => ({
@@ -467,13 +548,7 @@ export function exportExcelWorkbook(ctx) {
   })));
   window.XLSX.utils.book_append_sheet(wb, ecmSheet, '06_Savings_Projects');
 
-  // Sheet 7: Power Query M Scripts
-  const pqSheet = window.XLSX.utils.json_to_sheet(pqSuite.map(q => ({
-    Query_Name: q.id,
-    Description: q.description,
-    Power_Query_M_Code: q.code
-  })));
-  window.XLSX.utils.book_append_sheet(wb, pqSheet, '07_Power_Query_M');
+  // (Power Query M Scripts are on Sheet 03_Power_Query_M_Code right at the front of the workbook)
 
   // Sheet 8: Audit Trail
   const auditSheet = window.XLSX.utils.json_to_sheet(auditLog.map(a => ({
