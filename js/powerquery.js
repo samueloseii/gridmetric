@@ -10,12 +10,24 @@ export function generatePowerQuerySuite(dataset, options = {}) {
   const recPct = Number(options.recPct || 0);
   const orgSlug = dataset.orgName.replace(/[^A-Za-z0-9]+/g, '_');
   const firstFac = dataset.facilities[0] || 'Raleigh Life Sciences Plant';
+  const colMap = options.columnMapping || null;
+
+  // Build optional Table.RenameColumns snippet if user uploaded custom column headers
+  const renamePairs = colMap
+    ? Object.entries(colMap)
+        .filter(([canonical, raw]) => raw && raw !== canonical)
+        .map(([canonical, raw]) => `            {"${raw}", "${canonical}"}`)
+    : [];
+  const renameBlock = renamePairs.length
+    ? `\n    // 5b. Standardize uploaded client column headers to canonical schema\n    StandardizedHeaders = Table.RenameColumns(\n        ExpandedData,\n        {\n${renamePairs.join(',\n')}\n        },\n        MissingField.Ignore\n    ),\n`
+    : '';
+  const typeSourceStep = renamePairs.length ? 'StandardizedHeaders' : 'ExpandedData';
 
   const q1 = {
     id: '01_Ingest_And_Combine_Folder',
     filename: '01_Ingest_And_Combine_Folder.pq',
     shortTitle: '01. Folder Ingestion',
-    description: `Connects to a local/SharePoint folder of monthly utility CSV bills for ${dataset.orgName}, filters hidden files, promotes headers, and preserves SourceFileName for audit traceability.`,
+    description: `Connects to a local/SharePoint folder of monthly utility CSV bills for ${dataset.orgName}, filters hidden files, promotes headers${renamePairs.length ? ', renames your uploaded columns automatically,' : ''} and preserves SourceFileName for audit traceability.`,
     code: `// Query Name: 01_Ingest_And_Combine_Folder
 // Client: ${dataset.orgName}
 // Purpose: Auto-ingest and stack all monthly utility CSVs from a client folder
@@ -46,11 +58,10 @@ let
 
     // 5. Dynamically expand all columns from the stacked files
     ColumnNames = Table.ColumnNames(RenamedSource{0}[ParsedData]),
-    ExpandedData = Table.ExpandTableColumn(RenamedSource, "ParsedData", ColumnNames),
-
+    ExpandedData = Table.ExpandTableColumn(RenamedSource, "ParsedData", ColumnNames),${renameBlock}
     // 6. Enforce core data types safely
     TypedTable = Table.TransformColumnTypes(
-        ExpandedData,
+        ${typeSourceStep},
         {
             {"period", type text},
             {"facility", type text},

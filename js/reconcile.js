@@ -304,38 +304,103 @@ export function computeDataQualityScore(rawCount, issues) {
   return { score, openCount, resolvedCount, totalIssues: issues.length };
 }
 
+const FIELD_ALIASES = {
+  period: ['period', 'month', 'billing_month', 'date', 'billing_period', 'bill_date', 'service_date', 'year_month', 'invoice_date'],
+  facility: ['facility', 'site', 'site_name', 'plant', 'location', 'building', 'campus', 'account_name', 'property'],
+  utility_type: ['utility_type', 'utility', 'stream', 'fuel', 'fuel_type', 'energy_type', 'category', 'service_type', 'resource'],
+  quantity: ['quantity', 'usage', 'consumption', 'amount', 'value', 'usage_amt', 'kwh', 'therms', 'volume', 'qty'],
+  unit: ['unit', 'uom', 'units', 'unit_of_measure'],
+  cost_usd: ['cost_usd', 'cost', 'spend', 'total_cost', 'bill_usd', 'bill_total', 'charges', 'amount_usd', 'invoice_amount'],
+  peak_kw: ['peak_kw', 'demand_kw', 'max_kw', 'peak_demand', 'kw'],
+  egrid_subregion: ['egrid_subregion', 'egrid', 'grid_region', 'subregion', 'region']
+};
+
+export function autoSuggestMapping(headers) {
+  const mapping = {};
+  const normalized = headers.map(h => ({
+    raw: h,
+    norm: String(h).toLowerCase().trim().replace(/[\s\-\/\$]+/g, '_')
+  }));
+
+  Object.entries(FIELD_ALIASES).forEach(([field, aliases]) => {
+    const exact = normalized.find(h => aliases.includes(h.norm));
+    if (exact) {
+      mapping[field] = exact.raw;
+    } else {
+      const partial = normalized.find(h => aliases.some(a => h.norm.includes(a)));
+      mapping[field] = partial ? partial.raw : '';
+    }
+  });
+  return mapping;
+}
+
 /**
- * Parse uploaded CSV or Excel (.xlsx/.xls) file using SheetJS into normalized rows.
+ * Inspect an uploaded CSV or Excel file and return headers, preview rows,
+ * full raw rows, and auto-suggested column mapping.
  */
-export async function parseUploadedFile(file) {
+export async function inspectUploadedFile(file) {
   const buf = await file.arrayBuffer();
   const wb = window.XLSX.read(buf, { type: 'array' });
   const firstSheet = wb.Sheets[wb.SheetNames[0]];
   const jsonRows = window.XLSX.utils.sheet_to_json(firstSheet, { defval: '' });
+  const headers = jsonRows.length ? Object.keys(jsonRows[0]) : [];
+  return {
+    fileName: file.name,
+    sheetName: wb.SheetNames[0],
+    headers,
+    sampleRows: jsonRows.slice(0, 5),
+    allRawRows: jsonRows,
+    suggestedMapping: autoSuggestMapping(headers)
+  };
+}
 
-  const pick = (obj, candidates) => {
-    const keys = Object.keys(obj);
-    for (const c of candidates) {
-      const match = keys.find(k => k.toLowerCase().trim().replace(/[\s-]+/g, '_') === c);
-      if (match !== undefined && obj[match] !== '') return obj[match];
+/**
+ * Normalize raw uploaded JSON rows using a user-confirmed column mapping.
+ */
+export function applyColumnMapping(rawJsonRows, mapping, fileName = 'Uploaded_File.csv', defaultUtility = 'electricity', defaultUnit = 'kWh', defaultEgrid = 'SRVC') {
+  const parsePeriod = val => {
+    if (val instanceof Date && !Number.isNaN(val.getTime())) {
+      return `${val.getFullYear()}-${String(val.getMonth() + 1).padStart(2, '0')}`;
     }
-    return '';
+    if (typeof val === 'number' && val > 30000 && val < 60000) {
+      // Excel serial date
+      const d = new Date(Math.round((val - 25569) * 86400 * 1000));
+      return `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, '0')}`;
+    }
+    const s = String(val || '').trim();
+    const iso = s.match(/(\d{4})[-/](\d{1,2})/);
+    if (iso) return `${iso[1]}-${iso[2].padStart(2, '0')}`;
+    const mdy = s.match(/(\d{1,2})[-/](\d{1,2})[-/](\d{4})/);
+    if (mdy) return `${mdy[3]}-${mdy[1].padStart(2, '0')}`;
+    return s.length >= 7 ? s.slice(0, 7) : (s || '2026-01');
   };
 
-  return jsonRows
+  const parseNum = val => {
+    if (typeof val === 'number') return val;
+    const cleaned = String(val || '').replace(/[$,\s]/g, '');
+    const n = Number(cleaned);
+    return Number.isNaN(n) ? 0 : n;
+  };
+
+  return rawJsonRows
     .map((r, idx) => {
-      const periodRaw = String(pick(r, ['period', 'month', 'billing_month', 'date', 'billing_period'])).trim();
-      const period = periodRaw.length >= 7 ? periodRaw.slice(0, 7) : periodRaw || '2026-01';
-      const facility = String(pick(r, ['facility', 'site', 'plant', 'location', 'building']) || 'Uploaded Facility');
-      const utility_type = normalizeUtilityType(pick(r, ['utility_type', 'utility', 'stream', 'fuel', 'energy_type', 'category']) || 'electricity');
-      const quantity = Number(pick(r, ['quantity', 'usage', 'consumption', 'amount', 'value']) || 0);
-      const unit = String(pick(r, ['unit', 'uom', 'units']) || EMISSION_FACTORS[utility_type]?.canonicalUnit || 'kWh');
-      const cost_usd = Number(pick(r, ['cost_usd', 'cost', 'spend', 'total_cost', 'bill_usd']) || 0);
-      const peak_kw_raw = pick(r, ['peak_kw', 'demand_kw', 'max_kw']);
-      const egrid_subregion = String(pick(r, ['egrid_subregion', 'egrid', 'grid_region']) || 'SRVC').toUpperCase();
+      const period = mapping.period ? parsePeriod(r[mapping.period]) : '2026-01';
+      const facility = mapping.facility ? String(r[mapping.facility] || 'Primary Facility') : 'Primary Facility';
+      const utility_type = mapping.utility_type
+        ? normalizeUtilityType(r[mapping.utility_type] || defaultUtility)
+        : normalizeUtilityType(defaultUtility);
+      const quantity = mapping.quantity ? parseNum(r[mapping.quantity]) : 0;
+      const unit = mapping.unit && r[mapping.unit] !== ''
+        ? String(r[mapping.unit])
+        : (EMISSION_FACTORS[utility_type]?.canonicalUnit || defaultUnit);
+      const cost_usd = mapping.cost_usd ? parseNum(r[mapping.cost_usd]) : 0;
+      const peak_kw = mapping.peak_kw && r[mapping.peak_kw] !== '' ? parseNum(r[mapping.peak_kw]) : null;
+      const egrid_subregion = mapping.egrid_subregion && r[mapping.egrid_subregion]
+        ? String(r[mapping.egrid_subregion]).toUpperCase().trim()
+        : defaultEgrid;
 
       return {
-        id: `UPL-${Date.now().toString(36).slice(-4).toUpperCase()}-${String(idx + 1).padStart(3, '0')}`,
+        id: `UPL-${String(idx + 1).padStart(4, '0')}`,
         period,
         facility,
         egrid_subregion,
@@ -343,9 +408,17 @@ export async function parseUploadedFile(file) {
         quantity,
         unit,
         cost_usd,
-        peak_kw: peak_kw_raw !== '' ? Number(peak_kw_raw) : null,
-        source_file: file.name
+        peak_kw,
+        source_file: fileName
       };
     })
     .filter(r => !Number.isNaN(r.quantity));
+}
+
+/**
+ * Convenience single-step parser (auto-maps headers directly).
+ */
+export async function parseUploadedFile(file) {
+  const inspected = await inspectUploadedFile(file);
+  return applyColumnMapping(inspected.allRawRows, inspected.suggestedMapping, file.name);
 }

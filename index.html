@@ -32,16 +32,20 @@
         </div>
       </div>
 
-      <div class="nav-section-label">WORKSPACE</div>
+      <div class="nav-section-label">GUIDED WORKFLOW</div>
       <nav class="nav-list" id="main-nav">
-        <button class="nav-item active" data-view="overview">
+        <button class="nav-item active" data-view="reconcile">
+          <span class="nav-icon">1</span>
+          <span>Upload &amp; Clean Data</span>
+          <span class="nav-badge warn" id="nav-issue-badge">0</span>
+        </button>
+        <button class="nav-item" data-view="ai">
+          <span class="nav-icon">✦</span>
+          <span>AI Analyst &amp; Copilot</span>
+        </button>
+        <button class="nav-item" data-view="overview">
           <span class="nav-icon">◈</span>
           <span>Executive Overview</span>
-        </button>
-        <button class="nav-item" data-view="reconcile">
-          <span class="nav-icon">⛁</span>
-          <span>Data &amp; Reconciliation</span>
-          <span class="nav-badge warn" id="nav-issue-badge">0</span>
         </button>
         <button class="nav-item" data-view="ghg">
           <span class="nav-icon">◎</span>
@@ -53,7 +57,7 @@
         </button>
       </nav>
 
-      <div class="nav-section-label">DELIVERABLES</div>
+      <div class="nav-section-label">EXCEL &amp; DELIVERABLES</div>
       <nav class="nav-list">
         <button class="nav-item" data-view="powerquery">
           <span class="nav-icon">fx</span>
@@ -61,7 +65,7 @@
         </button>
         <button class="nav-item" data-view="reports">
           <span class="nav-icon">▤</span>
-          <span>Reports &amp; Audit Trail</span>
+          <span>Reports &amp; Download</span>
         </button>
       </nav>
 
@@ -79,7 +83,7 @@
       <!-- Top Bar -->
       <header class="topbar no-print">
         <div class="topbar-left">
-          <h1 id="view-title">Executive Overview</h1>
+          <h1 id="view-title">Step 1 — Upload &amp; Clean Data</h1>
           <span class="org-pill" id="org-pill">Piedmont BioMaterials &amp; Ingredients</span>
         </div>
         <div class="topbar-controls">
@@ -110,10 +114,21 @@
         </div>
       </header>
 
+      <!-- 4-Step Guided Stepper -->
+      <div class="stepper-bar no-print" id="stepper-bar">
+        <button class="step-pill active" data-goto="reconcile"><span>1</span> Upload &amp; Clean Data</button>
+        <span class="step-arrow">→</span>
+        <button class="step-pill" data-goto="ai"><span>2</span> AI Analysis &amp; Insights</button>
+        <span class="step-arrow">→</span>
+        <button class="step-pill" data-goto="powerquery"><span>3</span> Get Power Query (M)</button>
+        <span class="step-arrow">→</span>
+        <button class="step-pill" data-goto="reports"><span>4</span> Download Excel &amp; PDF</button>
+      </div>
+
       <!-- Views Container -->
       <main class="content">
         <!-- VIEW 1: EXECUTIVE OVERVIEW -->
-        <section class="view active" id="view-overview">
+        <section class="view" id="view-overview">
           <div class="kpi-grid" id="overview-kpis"></div>
 
           <div class="grid-2-1">
@@ -169,22 +184,62 @@
           </div>
         </section>
 
-        <!-- VIEW 2: DATA INGESTION & RECONCILIATION -->
-        <section class="view" id="view-reconcile">
+        <!-- VIEW 2: UPLOAD, MAP & RECONCILE (DEFAULT LANDING VIEW) -->
+        <section class="view active" id="view-reconcile">
+          <div class="card upload-hero">
+            <div>
+              <div class="hero-eyebrow">STEP 1 OF 4 — START WITH YOUR CLIENT DATA</div>
+              <h2>Upload Any Messy Utility or Environmental CSV / Excel File</h2>
+              <p>Drop your client's utility bills, fuel logs, water, waste, or refrigerant spreadsheet below. GridMetric maps your columns, flags messy anomalies, runs EPA/eGRID &amp; ISO 50001 analysis, generates custom Excel Power Query (M) scripts for your exact headers, and exports a clean 8-sheet Excel workbook you can keep working in.</p>
+            </div>
+            <div class="btn-row">
+              <button class="btn btn-emerald" id="btn-hero-upload">⬆ Upload CSV / Excel File</button>
+              <button class="btn btn-outline-light" id="btn-download-sample-csv">Download Sample Messy CSV</button>
+            </div>
+          </div>
+
+          <!-- Interactive Column Mapper (shown when a user uploads a file) -->
+          <div class="card hidden" id="column-mapper-card">
+            <div class="card-header">
+              <div>
+                <h2>Map Your Uploaded Columns — <span id="mapper-filename" class="mono"></span></h2>
+                <p class="card-sub">We auto-matched your spreadsheet headers below. Adjust any dropdown if needed, then click <strong>Analyze Uploaded Data</strong>.</p>
+              </div>
+              <div class="btn-row">
+                <label class="control-group">
+                  <span>Import Mode</span>
+                  <select id="upload-mode-select">
+                    <option value="replace" selected>Replace workspace with my uploaded data</option>
+                    <option value="append">Append to existing dataset</option>
+                  </select>
+                </label>
+                <label class="control-group">
+                  <span>Client / Project Name</span>
+                  <input type="text" id="upload-org-name" placeholder="e.g. Acme Manufacturing" style="width:190px;" />
+                </label>
+              </div>
+            </div>
+            <div class="mapper-grid" id="mapper-fields-grid"></div>
+            <div class="table-scroll" style="margin-top:12px;" id="mapper-preview-table"></div>
+            <div class="btn-row" style="margin-top:14px;justify-content:flex-end;">
+              <button class="btn btn-outline" id="btn-cancel-mapping">Cancel</button>
+              <button class="btn btn-emerald" id="btn-apply-mapping">Analyze Uploaded Data →</button>
+            </div>
+          </div>
+
           <div class="grid-2-1">
             <div class="card">
               <div class="card-header">
                 <div>
-                  <h2>Ingest Client Utility &amp; Environmental Files</h2>
-                  <p class="card-sub">Drop CSV or Excel (.xlsx) utility bills, fuel logs, refrigerant tickets, water, or waste manifests</p>
+                  <h2>Drop Client Files Here</h2>
+                  <p class="card-sub">Supports any `.csv`, `.xlsx`, or `.xls` — electricity, natural gas, propane, diesel, water/sewer, refrigerants, waste</p>
                 </div>
-                <button class="btn btn-outline" id="btn-download-sample-csv">Download Sample Messy CSV</button>
               </div>
               <div class="dropzone" id="file-dropzone">
                 <input type="file" id="file-input" accept=".csv,.xlsx,.xls" multiple hidden />
                 <div class="dropzone-icon">⬆</div>
                 <div class="dropzone-title">Drag &amp; drop CSV or Excel files here, or <button type="button" class="link-btn" id="btn-browse-files">browse files</button></div>
-                <div class="dropzone-hint">Supports electricity, natural gas, propane, diesel, water/sewer, refrigerants (R-410A/R-134a), waste, and production logs. Auto-detects duplicates, unit mismatches, billing gaps, and outliers.</div>
+                <div class="dropzone-hint">Your file stays 100% in your browser. Uploading opens the Column Mapper so any messy client layout works immediately.</div>
               </div>
               <div class="ingested-files" id="ingested-files-list"></div>
             </div>
@@ -197,6 +252,10 @@
                 </div>
               </div>
               <div id="dq-summary-panel"></div>
+              <div class="btn-row" style="margin-top:14px;">
+                <button class="btn btn-primary" data-goto="ai">Step 2: AI Analysis &amp; Insights →</button>
+                <button class="btn btn-outline" data-goto="powerquery">Step 3: Power Query (M) →</button>
+              </div>
             </div>
           </div>
 
@@ -208,7 +267,7 @@
               </div>
               <div class="btn-row">
                 <button class="btn btn-emerald" id="btn-fix-all-issues">Auto-Resolve All Issues</button>
-                <button class="btn btn-outline" id="btn-reset-reconcile">Reset to Raw Data</button>
+                <button class="btn btn-outline" id="btn-reset-reconcile">Reset to Sample Data</button>
               </div>
             </div>
             <div class="table-scroll" id="reconcile-issues-table"></div>
@@ -223,6 +282,55 @@
               <span class="pill" id="ledger-count-pill">0 rows</span>
             </div>
             <div class="table-scroll max-h-420" id="reconcile-ledger-table"></div>
+          </div>
+        </section>
+
+        <!-- VIEW 2B: AI ANALYST & POWER QUERY COPILOT -->
+        <section class="view" id="view-ai">
+          <div class="card controls-bar">
+            <div class="control-inline" style="justify-content:space-between;width:100%;">
+              <div class="control-inline">
+                <label>
+                  <span>AI Engine Mode</span>
+                  <select id="ai-provider-select">
+                    <option value="builtin">Built-In AI Analyst (Free, Instant, Local)</option>
+                    <option value="openai">OpenAI Live LLM (Bring Your API Key)</option>
+                    <option value="anthropic">Anthropic Claude Live LLM (Bring Your API Key)</option>
+                  </select>
+                </label>
+                <label id="ai-key-wrap" class="hidden">
+                  <span>API Key (stored only in your browser)</span>
+                  <input type="password" id="ai-api-key" placeholder="sk-... or sk-ant-..." style="width:260px;" />
+                </label>
+              </div>
+              <div class="btn-row">
+                <button class="btn btn-outline" data-goto="powerquery">Next: Power Query (M) →</button>
+                <button class="btn btn-emerald" data-goto="reports">Download Reports &amp; .xlsx →</button>
+              </div>
+            </div>
+          </div>
+
+          <div class="ai-insights-grid" id="ai-insights-grid"></div>
+
+          <div class="card">
+            <div class="card-header">
+              <div>
+                <h2>Ask the AI Sustainability &amp; Power Query Copilot</h2>
+                <p class="card-sub">Ask questions about your uploaded data, draft client summaries, or generate custom Power Query (M) formulas</p>
+              </div>
+              <span class="pill pill-emerald" id="ai-mode-badge">Built-In Analyst Active</span>
+            </div>
+            <div class="prompt-chips" id="ai-prompt-chips">
+              <button type="button" class="chip-btn" data-prompt="Summarize our results for a client meeting">Summarize for client meeting</button>
+              <button type="button" class="chip-btn" data-prompt="What is messy in my data and what should I fix first?">What's messy in my data?</button>
+              <button type="button" class="chip-btn" data-prompt="Write a Power Query M formula to normalize dates and units for my uploaded columns">Write Power Query M for my columns</button>
+              <button type="button" class="chip-btn" data-prompt="What are our top 3 cost and carbon savings projects?">Top 3 cost &amp; carbon savings</button>
+            </div>
+            <div class="chat-feed" id="ai-chat-feed"></div>
+            <form id="ai-chat-form" class="chat-input-row">
+              <input type="text" id="ai-chat-input" placeholder="Ask anything about your uploaded data, GHG calculations, ISO 50001, or Excel Power Query M..." required />
+              <button type="submit" class="btn btn-primary" id="ai-send-btn">Ask AI</button>
+            </form>
           </div>
         </section>
 

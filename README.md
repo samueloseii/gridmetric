@@ -6,6 +6,15 @@
 
 ---
 
+## 4-Step Guided Workflow
+
+1. **Upload & Clean Data:** Drop any client `.csv` or `.xlsx` utility spreadsheet into the interactive **Column Mapper** (auto-matches custom headers like `Bill_Date`, `Site_Name`, `Usage`, `UOM`, `Charges`) and replace the workspace with your own client data—or explore the built-in manufacturing and healthcare datasets.
+2. **AI Analyst & Calculators:** Review automated data-driven insights and chat with the **AI Sustainability & Power Query Copilot** (runs instantly in-browser with zero setup, with optional OpenAI or Anthropic API key support for live LLM analysis) alongside interactive Scope 1/2/3 GHG and ISO 50001 calculators.
+3. **Power Query (M) Studio:** Copy or download 5 dynamically generated Excel Power Query (M) scripts tailored to your uploaded column names and eGRID subregion, with a step-by-step plain-English & Excel ribbon guide.
+4. **Reports & Download:** Export print-ready multi-framework PDF reports (GHG Protocol, ISO 50001, ISO 14001, Executive Savings), a clean 8-sheet `.xlsx` Excel workbook to continue working in Excel, `.pq` M scripts, and a JSON audit package.
+
+---
+
 ## Core Capabilities
 
 ### 1. Messy Data Ingestion & Reconciliation

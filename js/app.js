@@ -5,7 +5,8 @@ import {
   buildReconciledRows,
   computeDataQualityScore,
   createAuditEntry,
-  parseUploadedFile
+  inspectUploadedFile,
+  applyColumnMapping
 } from './reconcile.js';
 import {
   calculateGHGInventory,
@@ -15,20 +16,22 @@ import {
 } from './analytics.js';
 import { generatePowerQuerySuite } from './powerquery.js';
 import { renderFrameworkReport, exportExcelWorkbook, downloadTextFile } from './reports.js';
+import { generateAutomatedInsights, askAIAnalyst } from './ai-analyst.js';
 
 const VIEW_TITLES = {
+  reconcile: 'Step 1 — Upload & Clean Data',
+  ai: 'Step 2 — AI Analyst & Copilot',
   overview: 'Executive Overview',
-  reconcile: 'Data Ingestion & Reconciliation',
   ghg: 'GHG Emissions Calculator',
   engineering: 'Engineering Analysis & Savings',
-  powerquery: 'Power Query (M) Studio',
-  reports: 'Reports & Audit Trail'
+  powerquery: 'Step 3 — Power Query (M) Studio',
+  reports: 'Step 4 — Reports & Download'
 };
 
 const datasets = getSampleDatasets();
 
 const state = {
-  activeView: 'overview',
+  activeView: 'reconcile',
   datasetKey: 'manufacturing',
   dataset: null,
   rawRows: [],
@@ -43,6 +46,11 @@ const state = {
   ghgMethod: 'location',
   activePqId: '01_Ingest_And_Combine_Folder',
   activeFramework: 'ghg_protocol',
+  columnMapping: null,
+  pendingUpload: null,
+  aiProvider: localStorage.getItem('gm_ai_provider') || 'builtin',
+  aiApiKey: localStorage.getItem('gm_ai_key') || '',
+  chatHistory: [],
   charts: {}
 };
 
@@ -133,7 +141,8 @@ function computeContext() {
   const ecm = evaluateProjects(state.projects, state.egridOverride);
   const pqSuite = generatePowerQuerySuite(state.dataset, {
     egridOverride: state.egridOverride,
-    recPct: state.recPct
+    recPct: state.recPct,
+    columnMapping: state.columnMapping
   });
 
   return {
@@ -146,6 +155,7 @@ function computeContext() {
     intervalStats,
     ecm,
     pqSuite,
+    columnMapping: state.columnMapping,
     auditLog: state.auditLog,
     yearFilter: state.yearFilter,
     facilityFilter: state.facilityFilter
@@ -171,10 +181,70 @@ function renderAll() {
 
   renderOverview(ctx);
   renderReconcile(ctx);
+  renderAIView(ctx);
   renderGHGView(ctx);
   renderEngineering(ctx);
   renderPowerQuery(ctx);
   renderReports(ctx);
+}
+
+function renderAIView(ctx) {
+  const insights = generateAutomatedInsights(ctx);
+  const grid = document.getElementById('ai-insights-grid');
+  if (grid) {
+    grid.innerHTML = insights.map(ins => `
+      <div class="insight-card ${ins.severity}">
+        <span class="pill ${ins.severity === 'warn' ? 'pill-amber' : ins.severity === 'good' ? 'pill-emerald' : 'pill-blue'}">${ins.tag}</span>
+        <h3>${ins.title}</h3>
+        <p>${ins.body}</p>
+      </div>
+    `).join('');
+  }
+
+  const badge = document.getElementById('ai-mode-badge');
+  if (badge) {
+    badge.textContent = state.aiProvider === 'openai' && state.aiApiKey
+      ? 'OpenAI Live Mode'
+      : state.aiProvider === 'anthropic' && state.aiApiKey
+        ? 'Anthropic Claude Live Mode'
+        : 'Built-In Analyst Active';
+  }
+
+  const feed = document.getElementById('ai-chat-feed');
+  if (feed) {
+    if (!state.chatHistory.length) {
+      feed.innerHTML = `
+        <div class="chat-msg assistant">
+          <div class="chat-msg-meta">AI Sustainability &amp; Power Query Copilot</div>
+          Ready to analyze <strong>${ctx.dataset.orgName}</strong> (${ctx.cleanedRows.length} records, ${ctx.dq.openCount} open anomalies). Click a quick prompt above or ask me anything about your uploaded data, GHG calculations, client meeting takeaways, or Excel Power Query (M) formulas.
+        </div>
+      `;
+    } else {
+      feed.innerHTML = state.chatHistory.map(m => `
+        <div class="chat-msg ${m.role}">
+          ${m.role === 'assistant' ? `<div class="chat-msg-meta">${m.meta || 'AI Analyst'}</div>` : ''}
+          ${escapeHtml(m.text)}
+        </div>
+      `).join('');
+      feed.scrollTop = feed.scrollHeight;
+    }
+  }
+}
+
+function escapeHtml(str) {
+  return String(str || '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;');
+}
+
+function navigateTo(target) {
+  state.activeView = target;
+  document.querySelectorAll('.nav-item').forEach(b => b.classList.toggle('active', b.dataset.view === target));
+  document.querySelectorAll('.view').forEach(v => v.classList.toggle('active', v.id === `view-${target}`));
+  document.querySelectorAll('#stepper-bar .step-pill').forEach(s => s.classList.toggle('active', s.dataset.goto === target));
+  document.getElementById('view-title').textContent = VIEW_TITLES[target] || 'GridMetric';
+  renderAll();
 }
 
 function renderOverview(ctx) {
@@ -797,20 +867,19 @@ function wireEvents() {
     .map(e => `<option value="${e.code}">${e.code} — ${e.name} (${e.kgCO2ePerKWh} kg/kWh)</option>`)
     .join('');
 
-  // Sidebar navigation
+  // Sidebar navigation & 4-step stepper / goto buttons
   document.querySelectorAll('.nav-item').forEach(btn => {
-    btn.addEventListener('click', () => {
-      const target = btn.dataset.view;
-      state.activeView = target;
-      document.querySelectorAll('.nav-item').forEach(b => b.classList.toggle('active', b === btn));
-      document.querySelectorAll('.view').forEach(v => v.classList.toggle('active', v.id === `view-${target}`));
-      document.getElementById('view-title').textContent = VIEW_TITLES[target] || 'GridMetric';
-      renderAll();
-    });
+    btn.addEventListener('click', () => navigateTo(btn.dataset.view));
+  });
+  document.addEventListener('click', e => {
+    const gotoEl = e.target.closest('[data-goto]');
+    if (gotoEl) navigateTo(gotoEl.dataset.goto);
   });
 
   // Topbar filters
   document.getElementById('dataset-select').addEventListener('change', e => {
+    state.columnMapping = null;
+    state.chatHistory = [];
     loadDataset(e.target.value);
     showToast(`Switched dataset to ${state.dataset.orgName}`);
   });
@@ -847,33 +916,204 @@ function wireEvents() {
     renderAll();
   });
 
-  // File Upload & Drag-and-Drop
+  // File Upload, Column Mapper & Drag-and-Drop
   const dropzone = document.getElementById('file-dropzone');
   const fileInput = document.getElementById('file-input');
+  const mapperCard = document.getElementById('column-mapper-card');
 
   document.getElementById('btn-browse-files').addEventListener('click', () => fileInput.click());
+  document.getElementById('btn-hero-upload').addEventListener('click', () => fileInput.click());
+
+  const MAPPER_FIELDS = [
+    { key: 'period', label: 'Billing Period / Date' },
+    { key: 'facility', label: 'Facility / Site Name' },
+    { key: 'utility_type', label: 'Utility / Fuel Stream' },
+    { key: 'quantity', label: 'Usage / Quantity' },
+    { key: 'unit', label: 'Unit (kWh, therms, gal...)' },
+    { key: 'cost_usd', label: 'Cost (USD)' },
+    { key: 'peak_kw', label: 'Peak Demand (kW, optional)' },
+    { key: 'egrid_subregion', label: 'eGRID Region (optional)' }
+  ];
+
+  const openColumnMapper = inspected => {
+    state.pendingUpload = inspected;
+    document.getElementById('mapper-filename').textContent = `${inspected.fileName} (${inspected.allRawRows.length} rows)`;
+    document.getElementById('upload-org-name').value = inspected.fileName.replace(/\.[^.]+$/, '').replace(/[_-]+/g, ' ');
+
+    const optHtml = '<option value="">— Not in file (use default) —</option>' +
+      inspected.headers.map(h => `<option value="${escapeHtml(h)}">${escapeHtml(h)}</option>`).join('');
+
+    document.getElementById('mapper-fields-grid').innerHTML = MAPPER_FIELDS.map(f => `
+      <label>
+        <span>${f.label}</span>
+        <select data-map-field="${f.key}">${optHtml}</select>
+      </label>
+    `).join('');
+
+    MAPPER_FIELDS.forEach(f => {
+      const sel = document.querySelector(`[data-map-field="${f.key}"]`);
+      if (sel && inspected.suggestedMapping[f.key]) sel.value = inspected.suggestedMapping[f.key];
+    });
+
+    // Raw preview table
+    const cols = inspected.headers.slice(0, 8);
+    document.getElementById('mapper-preview-table').innerHTML = `
+      <table>
+        <thead><tr>${cols.map(c => `<th>${escapeHtml(c)}</th>`).join('')}</tr></thead>
+        <tbody>
+          ${inspected.sampleRows.map(r => `<tr>${cols.map(c => `<td class="mono">${escapeHtml(r[c])}</td>`).join('')}</tr>`).join('')}
+        </tbody>
+      </table>
+    `;
+
+    mapperCard.classList.remove('hidden');
+    mapperCard.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  };
 
   const handleFiles = async fileList => {
-    let added = 0;
-    for (const file of fileList) {
-      try {
-        const parsed = await parseUploadedFile(file);
-        if (parsed.length) {
-          state.rawRows.push(...parsed);
-          added += parsed.length;
-          state.auditLog.push(createAuditEntry('File Ingested', 'Ingestion', `Imported ${parsed.length} rows from "${file.name}".`));
-        }
-      } catch (err) {
-        showToast(`Could not parse ${file.name}: ${err.message}`);
+    const firstFile = fileList[0];
+    if (!firstFile) return;
+    try {
+      const inspected = await inspectUploadedFile(firstFile);
+      if (!inspected.allRawRows.length) {
+        showToast(`No data rows found in ${firstFile.name}.`);
+        return;
       }
-    }
-    if (added > 0) {
-      const facs = [...new Set([...state.dataset.facilities, ...state.rawRows.map(r => r.facility)])];
-      state.issues = detectDataQualityIssues(state.rawRows, state.dataset.facilities);
-      showToast(`Imported ${added} records — quality scan refreshed.`);
-      renderAll();
+      openColumnMapper(inspected);
+      showToast(`Loaded ${firstFile.name} — verify column mapping and click Analyze.`);
+    } catch (err) {
+      showToast(`Could not parse ${firstFile.name}: ${err.message}`);
     }
   };
+
+  document.getElementById('btn-cancel-mapping').addEventListener('click', () => {
+    state.pendingUpload = null;
+    mapperCard.classList.add('hidden');
+  });
+
+  document.getElementById('btn-apply-mapping').addEventListener('click', () => {
+    if (!state.pendingUpload) return;
+    const mapping = {};
+    MAPPER_FIELDS.forEach(f => {
+      const sel = document.querySelector(`[data-map-field="${f.key}"]`);
+      mapping[f.key] = sel ? sel.value : '';
+    });
+
+    const mode = document.getElementById('upload-mode-select').value;
+    const customOrg = document.getElementById('upload-org-name').value.trim() || state.pendingUpload.fileName;
+    const parsedRows = applyColumnMapping(
+      state.pendingUpload.allRawRows,
+      mapping,
+      state.pendingUpload.fileName,
+      'electricity',
+      'kWh',
+      state.egridOverride
+    );
+
+    if (mode === 'replace') {
+      const uploadedFacilities = [...new Set(parsedRows.map(r => String(r.facility || '').trim()).filter(Boolean))];
+      state.dataset = {
+        ...state.dataset,
+        id: 'custom_upload',
+        orgName: customOrg,
+        industry: 'Client Uploaded Utility & Sustainability Dataset',
+        reportingBoundary: `Uploaded Scope (${uploadedFacilities.length} Facility/Site${uploadedFacilities.length === 1 ? '' : 's'})`,
+        facilities: uploadedFacilities,
+        production: []
+      };
+      state.rawRows = parsedRows;
+      state.columnMapping = mapping;
+      state.facilityFilter = 'ALL';
+      state.yearFilter = 'ALL';
+      document.getElementById('year-filter').value = 'ALL';
+      document.getElementById('org-pill').textContent = customOrg;
+
+      const facSel = document.getElementById('facility-filter');
+      facSel.innerHTML = `<option value="ALL">All Facilities (${uploadedFacilities.length})</option>` +
+        uploadedFacilities.map(f => `<option value="${escapeHtml(f)}">${escapeHtml(f)}</option>`).join('');
+      facSel.value = 'ALL';
+
+      const modalFac = document.getElementById('modal-facility-select');
+      modalFac.innerHTML = uploadedFacilities.map(f => `<option value="${escapeHtml(f)}">${escapeHtml(f)}</option>`).join('');
+
+      state.auditLog = [
+        createAuditEntry('Client File Uploaded (Replace Mode)', 'Ingestion', `Loaded ${parsedRows.length} rows from "${state.pendingUpload.fileName}" with custom column mapping.`)
+      ];
+      state.chatHistory = [];
+    } else {
+      state.rawRows.push(...parsedRows);
+      state.columnMapping = mapping;
+      state.auditLog.push(createAuditEntry('Client File Appended', 'Ingestion', `Appended ${parsedRows.length} rows from "${state.pendingUpload.fileName}".`));
+    }
+
+    state.issues = detectDataQualityIssues(state.rawRows, state.dataset.facilities);
+    state.pendingUpload = null;
+    mapperCard.classList.add('hidden');
+    showToast(`Analyzed ${parsedRows.length} uploaded records — ${state.issues.length} anomalies found.`);
+    renderAll();
+  });
+
+  // AI Analyst Controls
+  const providerSel = document.getElementById('ai-provider-select');
+  const keyWrap = document.getElementById('ai-key-wrap');
+  const keyInput = document.getElementById('ai-api-key');
+
+  const syncAiControls = () => {
+    providerSel.value = state.aiProvider;
+    keyInput.value = state.aiApiKey;
+    keyWrap.classList.toggle('hidden', state.aiProvider === 'builtin');
+  };
+  syncAiControls();
+
+  providerSel.addEventListener('change', e => {
+    state.aiProvider = e.target.value;
+    localStorage.setItem('gm_ai_provider', state.aiProvider);
+    syncAiControls();
+    renderAIView(computeContext());
+  });
+
+  keyInput.addEventListener('input', e => {
+    state.aiApiKey = e.target.value;
+    localStorage.setItem('gm_ai_key', state.aiApiKey);
+    renderAIView(computeContext());
+  });
+
+  const submitAiPrompt = async promptText => {
+    const clean = String(promptText || '').trim();
+    if (!clean) return;
+    state.chatHistory.push({ role: 'user', text: clean });
+    renderAIView(computeContext());
+
+    const sendBtn = document.getElementById('ai-send-btn');
+    sendBtn.disabled = true;
+    sendBtn.textContent = 'Analyzing...';
+    try {
+      const res = await askAIAnalyst(clean, computeContext(), {
+        provider: state.aiProvider,
+        apiKey: state.aiApiKey
+      });
+      state.chatHistory.push({ role: 'assistant', meta: res.mode, text: res.text });
+    } catch (err) {
+      state.chatHistory.push({ role: 'assistant', meta: 'Error', text: `API call failed: ${err.message}. Falling back or check your API key.` });
+    } finally {
+      sendBtn.disabled = false;
+      sendBtn.textContent = 'Ask AI';
+      renderAIView(computeContext());
+    }
+  };
+
+  document.getElementById('ai-chat-form').addEventListener('submit', e => {
+    e.preventDefault();
+    const inp = document.getElementById('ai-chat-input');
+    const txt = inp.value;
+    inp.value = '';
+    submitAiPrompt(txt);
+  });
+
+  document.getElementById('ai-prompt-chips').addEventListener('click', e => {
+    const btn = e.target.closest('.chip-btn');
+    if (btn) submitAiPrompt(btn.dataset.prompt);
+  });
 
   fileInput.addEventListener('change', e => {
     if (e.target.files?.length) handleFiles(e.target.files);
