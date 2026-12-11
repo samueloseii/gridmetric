@@ -14,7 +14,7 @@ import {
   evaluateProjects
 } from './analytics.js';
 import { generatePowerQuerySuite } from './powerquery.js';
-import { renderFrameworkReport, exportExcelWorkbook, downloadTextFile } from './reports.js';
+import { renderFrameworkReport, exportExcelWorkbook, exportWordDocument, computeImpactAndTargets, downloadTextFile } from './reports.js';
 import { generateAutomatedInsights, askAIAnalyst } from './ai-analyst.js';
 
 const MAPPER_FIELDS = [
@@ -276,6 +276,47 @@ function renderResultsStep(ctx) {
       <td class="num">${fmtUsd(f.cost)}</td>
     </tr>
   `).join('');
+
+  // Impact Metrics & Recommended Science-Based Targets
+  const impact = computeImpactAndTargets(ctx);
+  const impGrid = document.getElementById('impact-metrics-grid');
+  if (impGrid) {
+    impGrid.innerHTML = `
+      <div class="insight-card">
+        <div class="insight-tag">Emissions Mix</div>
+        <div class="insight-title">S1 ${fmt(impact.scope1Pct, 1)}% • S2 ${fmt(impact.scope2Pct, 1)}% • S3 ${fmt(impact.scope3Pct, 1)}%</div>
+        <div class="insight-body">Share of total carbon footprint across GHG Protocol scopes.</div>
+      </div>
+      <div class="insight-card">
+        <div class="insight-tag">EPA Equivalency</div>
+        <div class="insight-title">${impact.vehiclesYr.toLocaleString()} Cars / Yr</div>
+        <div class="insight-body">Equivalent gasoline passenger vehicles driven for 1 year (4.6 tCO₂e/yr).</div>
+      </div>
+      <div class="insight-card">
+        <div class="insight-tag">EPA Equivalency</div>
+        <div class="insight-title">${impact.homesYr.toLocaleString()} Homes / Yr</div>
+        <div class="insight-body">Equivalent U.S. homes' annual electricity consumption (5.0 tCO₂e/yr).</div>
+      </div>
+      <div class="insight-card">
+        <div class="insight-tag">Carbon Sequestration</div>
+        <div class="insight-title">${impact.forestAcresYr.toLocaleString()} Forest Acres</div>
+        <div class="insight-body">Acres of U.S. forests needed to sequester these emissions in 1 year.</div>
+      </div>
+    `;
+  }
+  const tgtBody = document.getElementById('targets-table-body');
+  if (tgtBody) {
+    tgtBody.innerHTML = impact.targets.map(t => `
+      <tr>
+        <td><strong>${escapeHtml(t.name)}</strong></td>
+        <td>${escapeHtml(t.framework)}</td>
+        <td>${t.year}</td>
+        <td class="num"><strong>-${t.reductionPct}%</strong></td>
+        <td class="num">${fmt(t.baseline, 1)}</td>
+        <td class="num">${fmt(t.target, 1)}</td>
+      </tr>
+    `).join('');
+  }
 }
 
 function renderChatFeed(ctx) {
@@ -591,9 +632,13 @@ function wireEvents() {
   });
 
   // Step 3 Exports & Report Preview
+  document.getElementById('btn-export-word').addEventListener('click', () => {
+    exportWordDocument(computeContext(), state.activeFramework);
+    showToast('Downloaded editable Word sustainability report (.doc)');
+  });
   document.getElementById('btn-export-xlsx').addEventListener('click', () => {
     exportExcelWorkbook(computeContext());
-    showToast('Downloaded Excel workbook (.xlsx)');
+    showToast('Downloaded editable Excel & Power BI workbook (.xlsx)');
   });
   document.getElementById('btn-print-pdf').addEventListener('click', () => window.print());
   document.getElementById('btn-download-pq').addEventListener('click', () => {

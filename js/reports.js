@@ -485,8 +485,149 @@ export function exportExcelWorkbook(ctx) {
   })));
   window.XLSX.utils.book_append_sheet(wb, auditSheet, '08_Audit_Trail');
 
+  // Sheet 9: Impact Metrics & Editable Science-Based Targets (Live Excel Formulas!)
+  const impact = computeImpactAndTargets(ctx);
+  const tgtAOA = [
+    ['GridMetric — Impact Metrics & Editable Target Model (Live Formulas)', '', '', '', '', '', ''],
+    ['Impact Metric', 'Value', 'Unit / Basis', '', '', '', ''],
+    ['Scope 1 Share', Number(impact.scope1Pct.toFixed(1)), '% of Total', '', '', '', ''],
+    ['Scope 2 Share', Number(impact.scope2Pct.toFixed(1)), '% of Total', '', '', '', ''],
+    ['Scope 3 Share', Number(impact.scope3Pct.toFixed(1)), '% of Total', '', '', '', ''],
+    ['EPA Equivalency — Passenger Vehicles / Yr', impact.vehiclesYr, 'Vehicles (4.6 tCO2e/yr)', '', '', '', ''],
+    ['EPA Equivalency — Homes Electricity / Yr', impact.homesYr, 'Homes (5.0 tCO2e/yr)', '', '', '', ''],
+    ['EPA Equivalency — US Forest Acres / Yr', impact.forestAcresYr, 'Acres (0.85 tCO2e/yr)', '', '', '', ''],
+    ['', '', '', '', '', '', ''],
+    ['Recommended Target', 'Framework', 'Target Year', 'Reduction % (Edit Me)', 'Baseline (tCO2e)', 'Target (Live Formula)', 'Required Cut (Live Formula)']
+  ];
+  impact.targets.forEach((t, idx) => {
+    const rowNum = 11 + idx;
+    tgtAOA.push([
+      t.name,
+      t.framework,
+      t.year,
+      t.reductionPct,
+      Number(t.baseline.toFixed(2)),
+      { f: `E${rowNum}*(1-D${rowNum}/100)` },
+      { f: `E${rowNum}*(D${rowNum}/100)` }
+    ]);
+  });
+  window.XLSX.utils.book_append_sheet(wb, window.XLSX.utils.aoa_to_sheet(tgtAOA), '09_Impact_&_Targets');
+
+  // Sheet 10: Power BI / PivotTable Star-Schema Fact Table
+  const pbiRows = ghg.detailLines.map(l => ({
+    Organization: dataset.orgName,
+    Scope: l.scope,
+    Category: l.category,
+    Stream: l.label,
+    Quantity: Number(l.quantity.toFixed(2)),
+    Unit: l.unit,
+    Location_tCO2e: Number(l.tco2eLocation.toFixed(4)),
+    Market_tCO2e: Number(l.tco2eMarket.toFixed(4)),
+    Energy_MMBtu: Number(l.mmbtu.toFixed(2)),
+    Cost_USD: Math.round(l.cost),
+    Factor_Source: l.factorSource
+  }));
+  window.XLSX.utils.book_append_sheet(wb, window.XLSX.utils.json_to_sheet(pbiRows), '10_PowerBI_Pivot_Fact');
+
+  // Add live SUM formulas to Executive Summary (rows 9..12 reference 04_GHG_Inventory!)
+  const sumSheet = wb.Sheets['01_Executive_Summary'];
+  if (sumSheet && ghg.detailLines.length > 0) {
+    const lastGhgRow = ghg.detailLines.length + 1;
+    sumSheet['D7'] = { t: 's', v: 'Live Formula (Auto-Updates)' };
+    sumSheet['D8'] = { f: `SUMIF('04_GHG_Inventory'!A2:A${lastGhgRow},"Scope 1",'04_GHG_Inventory'!G2:G${lastGhgRow})` };
+    sumSheet['D9'] = { f: `SUMIF('04_GHG_Inventory'!A2:A${lastGhgRow},"Scope 2",'04_GHG_Inventory'!G2:G${lastGhgRow})` };
+    sumSheet['D10'] = { f: `SUMIF('04_GHG_Inventory'!A2:A${lastGhgRow},"Scope 3",'04_GHG_Inventory'!G2:G${lastGhgRow})` };
+    sumSheet['D11'] = { f: 'SUM(D8:D10)' };
+    sumSheet['!ref'] = 'A1:D20';
+  }
+
   const safeName = dataset.orgName.replace(/[^A-Za-z0-9]+/g, '_');
-  window.XLSX.writeFile(wb, `GridMetric_${safeName}_Sustainability_Workbook.xlsx`);
+  window.XLSX.writeFile(wb, `GridMetric_${safeName}_Editable_Workbook.xlsx`);
+}
+
+export function computeImpactAndTargets(ctx) {
+  const { ghg } = ctx;
+  const total = ghg.totalTco2eLocation || 0;
+  const s1s2 = (ghg.scope1 || 0) + (ghg.scope2 || 0);
+  const s3 = ghg.scope3 || 0;
+  return {
+    scope1Pct: total > 0 ? (ghg.scope1 / total) * 100 : 0,
+    scope2Pct: total > 0 ? (ghg.scope2 / total) * 100 : 0,
+    scope3Pct: total > 0 ? (ghg.scope3 / total) * 100 : 0,
+    vehiclesYr: Math.round(total / 4.6),
+    homesYr: Math.round(total / 5.0),
+    forestAcresYr: Math.round(total / 0.85),
+    targets: [
+      { name: 'Near-Term Scope 1 & 2 (SBTi 1.5°C)', framework: 'SBTi 4.2%/yr linear', year: 2030, reductionPct: 42, baseline: s1s2, target: s1s2 * 0.58, cut: s1s2 * 0.42 },
+      { name: 'Near-Term Scope 3 Value Chain', framework: 'SBTi Supplier Engagement', year: 2030, reductionPct: 25, baseline: s3, target: s3 * 0.75, cut: s3 * 0.25 },
+      { name: '100% Renewable Electricity (RE100)', framework: 'RE100 Criteria', year: 2030, reductionPct: 100, baseline: ghg.scope2 || 0, target: 0, cut: ghg.scope2 || 0 },
+      { name: 'Long-Term Net-Zero All Scopes', framework: 'SBTi Net-Zero Standard', year: 2050, reductionPct: 90, baseline: total, target: total * 0.10, cut: total * 0.90 }
+    ]
+  };
+}
+
+export function exportWordDocument(ctx, framework = 'ghg_protocol') {
+  const { dataset, ghg } = ctx;
+  const impact = computeImpactAndTargets(ctx);
+  const reportHtml = renderFrameworkReport(framework, ctx);
+  const targetsHtml = `
+    <div class="report-section">
+      <h3>Impact Metrics &amp; Recommended Science-Based Targets (Editable)</h3>
+      <p>
+        <strong>Emissions Mix:</strong> Scope 1: ${fmt(impact.scope1Pct, 1)}% | Scope 2: ${fmt(impact.scope2Pct, 1)}% | Scope 3: ${fmt(impact.scope3Pct, 1)}%<br/>
+        <strong>EPA Tangible Equivalencies:</strong> ~${impact.vehiclesYr.toLocaleString()} passenger vehicles/yr | ~${impact.homesYr.toLocaleString()} homes' electricity/yr | ~${impact.forestAcresYr.toLocaleString()} acres of U.S. forest/yr.
+      </p>
+      <table>
+        <thead>
+          <tr><th>Target</th><th>Framework</th><th>Year</th><th>Reduction</th><th>Baseline (tCO₂e)</th><th>Target (tCO₂e)</th></tr>
+        </thead>
+        <tbody>
+          ${impact.targets.map(t => `
+            <tr>
+              <td><strong>${t.name}</strong></td>
+              <td>${t.framework}</td>
+              <td>${t.year}</td>
+              <td>-${t.reductionPct}%</td>
+              <td>${fmt(t.baseline, 1)}</td>
+              <td>${fmt(t.target, 1)}</td>
+            </tr>
+          `).join('')}
+        </tbody>
+      </table>
+    </div>
+  `;
+
+  const wordHtml = `
+    <html xmlns:o="urn:schemas-microsoft-com:office:office"
+          xmlns:w="urn:schemas-microsoft-com:office:word"
+          xmlns="http://www.w3.org/TR/REC-html40">
+    <head>
+      <meta charset="utf-8" />
+      <title>${dataset.orgName} — Sustainability Report</title>
+      <style>
+        body { font-family: Calibri, Arial, sans-serif; color: #0f172a; font-size: 10.5pt; line-height: 1.45; }
+        h2 { color: #0f766e; font-size: 16pt; margin-bottom: 4pt; }
+        h3 { color: #0f766e; font-size: 12.5pt; margin-top: 14pt; margin-bottom: 6pt; border-bottom: 1pt solid #cbd5e1; padding-bottom: 2pt; }
+        table { width: 100%; border-collapse: collapse; margin: 8pt 0; font-size: 9.5pt; }
+        th { background-color: #0f766e; color: #ffffff; text-align: left; padding: 6pt; border: 1pt solid #0f766e; }
+        td { padding: 5pt 6pt; border: 1pt solid #cbd5e1; }
+        .num { text-align: right; }
+        .report-callout { background-color: #f0fdfa; border-left: 3pt solid #0f766e; padding: 8pt 10pt; margin: 8pt 0; }
+        .report-badge { font-size: 9pt; font-weight: bold; color: #0f766e; text-transform: uppercase; }
+      </style>
+    </head>
+    <body>
+      ${reportHtml}
+      ${targetsHtml}
+    </body>
+    </html>
+  `;
+  const safeName = dataset.orgName.replace(/[^A-Za-z0-9]+/g, '_');
+  downloadTextFile(
+    `GridMetric_${safeName}_Sustainability_Report.doc`,
+    '\ufeff' + wordHtml,
+    'application/msword;charset=utf-8'
+  );
 }
 
 export function downloadTextFile(filename, content, mimeType = 'text/plain;charset=utf-8') {

@@ -340,61 +340,142 @@ export function autoSuggestMapping(headers) {
  */
 export async function inspectUploadedFile(file) {
   const buf = await file.arrayBuffer();
-  const wb = window.XLSX.read(buf, { type: 'array' });
+  const wb = window.XLSX.read(buf, { type: 'array', cellDates: true });
   const firstSheet = wb.Sheets[wb.SheetNames[0]];
-  const jsonRows = window.XLSX.utils.sheet_to_json(firstSheet, { defval: '' });
-  const headers = jsonRows.length ? Object.keys(jsonRows[0]) : [];
+  const rawRows = window.XLSX.utils.sheet_to_json(firstSheet, { defval: '' });
+  // Filter out completely blank rows
+  const jsonRows = rawRows.filter(r => Object.values(r).some(v => String(v ?? '').trim() !== ''));
+  const headers = jsonRows.length ? Object.keys(jsonRows[0]).filter(h => !h.startsWith('__EMPTY')) : [];
   return {
     fileName: file.name,
     sheetName: wb.SheetNames[0],
     headers,
     sampleRows: jsonRows.slice(0, 5),
     allRawRows: jsonRows,
+    rawJsonRows: jsonRows,
     suggestedMapping: autoSuggestMapping(headers)
   };
 }
 
 /**
  * Normalize raw uploaded JSON rows using a user-confirmed column mapping.
+ * Also supports wide-format spreadsheets (separate Electricity/Gas/Water/Waste columns) automatically!
  */
 export function applyColumnMapping(rawJsonRows, mapping, fileName = 'Uploaded_File.csv', defaultUtility = 'electricity', defaultUnit = 'kWh', defaultEgrid = 'SRVC') {
+  const MONTH_MAP = {
+    jan: '01', feb: '02', mar: '03', apr: '04', may: '05', jun: '06',
+    jul: '07', aug: '08', sep: '09', oct: '10', nov: '11', dec: '12'
+  };
+
   const parsePeriod = val => {
     if (val instanceof Date && !Number.isNaN(val.getTime())) {
       return `${val.getFullYear()}-${String(val.getMonth() + 1).padStart(2, '0')}`;
     }
-    if (typeof val === 'number' && val > 30000 && val < 60000) {
-      // Excel serial date
+    if (typeof val === 'number' && val > 30000 && val < 65000) {
       const d = new Date(Math.round((val - 25569) * 86400 * 1000));
       return `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, '0')}`;
     }
     const s = String(val || '').trim();
+    if (!s) return '2026-01';
     const iso = s.match(/(\d{4})[-/](\d{1,2})/);
     if (iso) return `${iso[1]}-${iso[2].padStart(2, '0')}`;
-    const mdy = s.match(/(\d{1,2})[-/](\d{1,2})[-/](\d{4})/);
-    if (mdy) return `${mdy[3]}-${mdy[1].padStart(2, '0')}`;
-    return s.length >= 7 ? s.slice(0, 7) : (s || '2026-01');
+    const mdy = s.match(/(\d{1,2})[-/](\d{1,2})[-/](\d{2,4})/);
+    if (mdy) {
+      const yr = mdy[3].length === 2 ? `20${mdy[3]}` : mdy[3];
+      return `${yr}-${mdy[1].padStart(2, '0')}`;
+    }
+    const monYr = s.toLowerCase().match(/(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*[\s\-_,]+(\d{2,4})/);
+    if (monYr) {
+      const yr = monYr[2].length === 2 ? `20${monYr[2]}` : monYr[2];
+      return `${yr}-${MONTH_MAP[monYr[1]]}`;
+    }
+    const yrOnly = s.match(/^(\d{4})$/);
+    if (yrOnly) return `${yrOnly[1]}-01`;
+    return s.length >= 7 ? s.slice(0, 7) : '2026-01';
   };
 
-  const parseNum = val => {
-    if (typeof val === 'number') return val;
-    const cleaned = String(val || '').replace(/[$,\s]/g, '');
+  const parseNumOrNull = val => {
+    if (val === '' || val === null || val === undefined) return null;
+    if (typeof val === 'number') return Number.isNaN(val) ? null : val;
+    const cleaned = String(val).replace(/[$,%\s]/g, '').replace(/^\((.+)\)$/, '-$1');
+    if (cleaned === '' || cleaned === '-' || cleaned.toLowerCase() === 'n/a') return null;
     const n = Number(cleaned);
-    return Number.isNaN(n) ? 0 : n;
+    return Number.isNaN(n) ? null : n;
   };
+
+  // Detect wide-format utility columns if user didn't map a single utility_type/quantity pair
+  const headers = rawJsonRows.length ? Object.keys(rawJsonRows[0]) : [];
+  const widePatterns = [
+    { re: /elec|kwh|mwh/i, type: 'electricity', unit: 'kWh' },
+    { re: /natural.?gas|gas.?therm|therm|ccf/i, type: 'natural_gas', unit: 'therms' },
+    { re: /diesel/i, type: 'diesel', unit: 'gal' },
+    { re: /propane|lpg/i, type: 'propane', unit: 'gal' },
+    { re: /gasoline|petrol/i, type: 'gasoline', unit: 'gal' },
+    { re: /water/i, type: 'water_sewer', unit: 'kgal' },
+    { re: /landfill|trash|waste(?!.*recycl)/i, type: 'waste_landfill', unit: 'short_tons' },
+    { re: /recycl/i, type: 'waste_recycled', unit: 'short_tons' },
+    { re: /freight|truck|ton.?mile/i, type: 'freight_truck', unit: 'ton_miles' },
+    { re: /air.?travel|flight|passenger.?mile/i, type: 'air_travel', unit: 'passenger_miles' }
+  ];
+  const wideCols = [];
+  if (!mapping.utility_type) {
+    headers.forEach(h => {
+      if (h === mapping.period || h === mapping.facility || h === mapping.cost_usd || h === mapping.egrid_subregion) return;
+      if (/cost|spend|usd|\$|price|bill/i.test(h)) return;
+      const hit = widePatterns.find(p => p.re.test(h));
+      if (hit) {
+        const unitFromHeader = /\(mwh\)/i.test(h) ? 'MWh' : /\(ccf\)/i.test(h) ? 'CCF' : hit.unit;
+        wideCols.push({ header: h, type: hit.type, unit: unitFromHeader });
+      }
+    });
+  }
+
+  if (wideCols.length >= 2) {
+    const out = [];
+    let seq = 1;
+    rawJsonRows.forEach(r => {
+      const period = mapping.period ? parsePeriod(r[mapping.period]) : '2026-01';
+      const facility = mapping.facility ? String(r[mapping.facility] || 'Primary Facility').trim() : 'Primary Facility';
+      const egrid_subregion = mapping.egrid_subregion && r[mapping.egrid_subregion]
+        ? String(r[mapping.egrid_subregion]).toUpperCase().trim()
+        : defaultEgrid;
+      const totalRowCost = mapping.cost_usd ? (parseNumOrNull(r[mapping.cost_usd]) || 0) : 0;
+      const nonEmptyCols = wideCols.filter(wc => parseNumOrNull(r[wc.header]) !== null);
+      const splitCost = nonEmptyCols.length > 0 ? totalRowCost / nonEmptyCols.length : 0;
+
+      wideCols.forEach(wc => {
+        const q = parseNumOrNull(r[wc.header]);
+        if (q === null) return;
+        out.push({
+          id: `UPL-${String(seq++).padStart(4, '0')}`,
+          period,
+          facility,
+          egrid_subregion,
+          utility_type: wc.type,
+          quantity: q,
+          unit: wc.unit,
+          cost_usd: Math.round(splitCost * 100) / 100,
+          peak_kw: null,
+          source_file: fileName
+        });
+      });
+    });
+    return out;
+  }
 
   return rawJsonRows
     .map((r, idx) => {
       const period = mapping.period ? parsePeriod(r[mapping.period]) : '2026-01';
-      const facility = mapping.facility ? String(r[mapping.facility] || 'Primary Facility') : 'Primary Facility';
+      const facility = mapping.facility ? String(r[mapping.facility] || 'Primary Facility').trim() : 'Primary Facility';
       const utility_type = mapping.utility_type
         ? normalizeUtilityType(r[mapping.utility_type] || defaultUtility)
         : normalizeUtilityType(defaultUtility);
-      const quantity = mapping.quantity ? parseNum(r[mapping.quantity]) : 0;
+      const quantity = mapping.quantity ? parseNumOrNull(r[mapping.quantity]) : null;
       const unit = mapping.unit && r[mapping.unit] !== ''
-        ? String(r[mapping.unit])
+        ? String(r[mapping.unit]).trim()
         : (EMISSION_FACTORS[utility_type]?.canonicalUnit || defaultUnit);
-      const cost_usd = mapping.cost_usd ? parseNum(r[mapping.cost_usd]) : 0;
-      const peak_kw = mapping.peak_kw && r[mapping.peak_kw] !== '' ? parseNum(r[mapping.peak_kw]) : null;
+      const cost_usd = mapping.cost_usd ? (parseNumOrNull(r[mapping.cost_usd]) || 0) : 0;
+      const peak_kw = mapping.peak_kw && r[mapping.peak_kw] !== '' ? parseNumOrNull(r[mapping.peak_kw]) : null;
       const egrid_subregion = mapping.egrid_subregion && r[mapping.egrid_subregion]
         ? String(r[mapping.egrid_subregion]).toUpperCase().trim()
         : defaultEgrid;
@@ -409,10 +490,11 @@ export function applyColumnMapping(rawJsonRows, mapping, fileName = 'Uploaded_Fi
         unit,
         cost_usd,
         peak_kw,
+        data_status: quantity === null ? 'Missing' : 'Verified',
         source_file: fileName
       };
     })
-    .filter(r => !Number.isNaN(r.quantity));
+    .filter(r => r.quantity !== null);
 }
 
 /**

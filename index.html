@@ -253,6 +253,32 @@
             </table>
           </div>
         </div>
+
+        <!-- IMPACT METRICS & RECOMMENDED TARGETS (SBTi & RE100) -->
+        <div class="card">
+          <div class="card-head">
+            <div>
+              <h3>Impact Metrics &amp; Recommended Science-Based Targets</h3>
+              <p class="card-sub">Auto-calculated from your uploaded data — fully editable in your downloaded Word &amp; Excel reports</p>
+            </div>
+          </div>
+          <div class="insights-grid" id="impact-metrics-grid" style="margin-bottom:14px;"></div>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Target</th>
+                  <th>Framework</th>
+                  <th>Year</th>
+                  <th class="num">Reduction</th>
+                  <th class="num">Baseline (tCO₂e)</th>
+                  <th class="num">Target (tCO₂e)</th>
+                </tr>
+              </thead>
+              <tbody id="targets-table-body"></tbody>
+            </table>
+          </div>
+        </div>
       </section>
 
       <!-- ================================================================ -->
@@ -261,25 +287,26 @@
       <section class="step-view" id="step-reports">
         <div class="export-grid no-print">
           <div class="export-card highlight">
-            <div class="export-badge">Recommended</div>
-            <h3>Excel Workbook (.xlsx)</h3>
-            <p>Download a clean, multi-sheet Excel file with your cleaned data, GHG calculations, site scorecard, and savings projects so you can keep working in Excel.</p>
-            <button class="btn btn-primary btn-full" id="btn-export-xlsx" type="button">Download Excel Workbook</button>
+            <div class="export-badge">Fully Editable</div>
+            <h3>Word Sustainability Report (.doc)</h3>
+            <p>Download a formatted, fully editable Microsoft Word report with your Scope 1/2/3 tables, site scorecard, impact metrics, and SBTi targets.</p>
+            <button class="btn btn-primary btn-full" id="btn-export-word" type="button">Download Editable Word (.doc)</button>
+          </div>
+
+          <div class="export-card highlight">
+            <div class="export-badge">Live Formulas &amp; Pivot-Ready</div>
+            <h3>Excel &amp; Power BI Workbook (.xlsx)</h3>
+            <p>10-sheet editable Excel workbook with live <code>SUMIF</code> formulas, Pivot-ready ledger, editable Target Model, and a Power BI star-schema fact table.</p>
+            <button class="btn btn-primary btn-full" id="btn-export-xlsx" type="button">Download Editable Excel (.xlsx)</button>
           </div>
 
           <div class="export-card">
             <div class="export-badge">Client Ready</div>
-            <h3>PDF Sustainability Report</h3>
-            <p>Pick a reporting standard below (GHG Protocol, ISO 50001, ISO 14001, or Executive Summary) and save a clean PDF for clients or audits.</p>
-            <button class="btn btn-dark btn-full" id="btn-print-pdf" type="button">Print / Save as PDF</button>
-          </div>
-
-          <div class="export-card">
-            <div class="export-badge">Optional Automation</div>
-            <h3>Excel Power Query Pack</h3>
-            <p>Need repeatable Excel automation? Download ready-to-use Power Query scripts tailored to your columns — no coding needed.</p>
+            <h3>PDF &amp; Power BI / Power Query</h3>
+            <p>Print/save a clean PDF report or download ready-to-paste Excel &amp; Power BI Power Query (M) scripts auto-linked to your uploaded columns.</p>
             <div class="export-card-actions">
-              <button class="btn btn-soft btn-full" id="btn-download-pq" type="button">Download Power Query (.pq)</button>
+              <button class="btn btn-dark btn-full" id="btn-print-pdf" type="button">Print / Save as PDF</button>
+              <button class="btn btn-soft btn-full" id="btn-download-pq" type="button">Download Power BI / PQ (.pq)</button>
               <button class="btn btn-link btn-sm" id="btn-toggle-pq-preview" type="button">View M code</button>
             </div>
           </div>
