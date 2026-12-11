@@ -33,6 +33,7 @@ export function createAuditEntry(action, category, details, actor = 'Engineer') 
  */
 export function detectDataQualityIssues(rawRows, canonicalFacilities = []) {
   const issues = [];
+  const MAX_ISSUES = 1500;
   let issueIdx = 1;
   const nextId = () => `DQ-${String(issueIdx++).padStart(3, '0')}`;
 
@@ -40,65 +41,89 @@ export function detectDataQualityIssues(rawRows, canonicalFacilities = []) {
   const knownFacilities = canonicalFacilities.length
     ? canonicalFacilities
     : [...new Set(rawRows.map(r => String(r.facility || '').trim()).filter(Boolean))];
+  const knownSet = new Set(knownFacilities);
 
-  // 1. Facility Name Typos / Whitespace
-  rawRows.forEach(row => {
-    const rawName = String(row.facility || '');
-    if (!knownFacilities.includes(rawName) && rawName.trim()) {
-      let best = null;
-      let bestDist = Infinity;
-      knownFacilities.forEach(kf => {
-        const d = levenshtein(rawName, kf);
-        if (d < bestDist) { bestDist = d; best = kf; }
-      });
-      if (best && bestDist <= 3) {
+  // 1. Facility Name Typos / Whitespace (cached per unique raw name -> O(unique * known))
+  const typoCache = new Map();
+  if (knownFacilities.length <= 200) {
+    rawRows.forEach(row => {
+      if (issues.length >= MAX_ISSUES) return;
+      const rawName = String(row.facility || '');
+      if (!knownSet.has(rawName) && rawName.trim()) {
+        if (!typoCache.has(rawName)) {
+          let best = null;
+          let bestDist = Infinity;
+          for (let k = 0; k < knownFacilities.length; k++) {
+            const kf = knownFacilities[k];
+            if (Math.abs(rawName.length - kf.length) > 3) continue;
+            const d = levenshtein(rawName, kf);
+            if (d < bestDist) { bestDist = d; best = kf; }
+          }
+          typoCache.set(rawName, best && bestDist <= 3 ? best : null);
+        }
+        const matched = typoCache.get(rawName);
+        if (matched) {
+          issues.push({
+            id: nextId(),
+            type: 'FACILITY_TYPO',
+            severity: 'Medium',
+            rowId: row.id,
+            period: row.period,
+            facility: rawName,
+            utility_type: row.utility_type,
+            source_file: row.source_file,
+            description: `Facility name "${rawName}" does not match master site "${matched}".`,
+            proposedFix: `Standardize facility to "${matched}"`,
+            fixPayload: { targetFacility: matched },
+            resolved: false,
+            resolutionNote: ''
+          });
+        }
+      }
+    });
+  }
+
+  // 2. Unit Mismatches, 3. Negative Values, 4. Duplicate Bill Rows & O(N) grouping
+  const seenKeys = new Map();
+  const groupMap = new Map();
+  const coreSet = new Set(['electricity', 'natural_gas', 'water_sewer']);
+
+  for (let i = 0; i < rawRows.length; i++) {
+    const row = rawRows[i];
+    const uType = normalizeUtilityType(row.utility_type);
+    const qtyNum = Number(row.quantity);
+
+    if (coreSet.has(uType)) {
+      const facKey = typoCache.get(String(row.facility || '')) || String(row.facility || '').trim();
+      const gKey = `${facKey}||${uType}`;
+      if (!groupMap.has(gKey)) groupMap.set(gKey, []);
+      groupMap.get(gKey).push(row);
+    }
+
+    if (issues.length < MAX_ISSUES) {
+      const conv = getUnitConversionFactor(uType, row.unit);
+      if (conv.known && conv.needsConversion) {
+        const convertedQty = Math.round(qtyNum * conv.factor * 100) / 100;
         issues.push({
           id: nextId(),
-          type: 'FACILITY_TYPO',
-          severity: 'Medium',
+          type: 'UNIT_MISMATCH',
+          severity: 'High',
           rowId: row.id,
           period: row.period,
-          facility: rawName,
-          utility_type: row.utility_type,
+          facility: row.facility,
+          utility_type: uType,
           source_file: row.source_file,
-          description: `Facility name "${rawName}" does not match master site "${best}".`,
-          proposedFix: `Standardize facility to "${best}"`,
-          fixPayload: { targetFacility: best },
+          description: `Non-canonical unit "${row.unit}" (${row.quantity} ${row.unit}); expected "${conv.canonical}".`,
+          proposedFix: `Convert ${row.quantity} ${row.unit} × ${conv.factor} → ${convertedQty.toLocaleString()} ${conv.canonical}`,
+          fixPayload: { convertedQty, canonicalUnit: conv.canonical, factor: conv.factor },
           resolved: false,
           resolutionNote: ''
         });
       }
     }
-  });
 
-  // 2. Unit Mismatches
-  rawRows.forEach(row => {
-    const uType = normalizeUtilityType(row.utility_type);
-    const conv = getUnitConversionFactor(uType, row.unit);
-    if (conv.known && conv.needsConversion) {
-      const convertedQty = Math.round(Number(row.quantity) * conv.factor * 100) / 100;
-      issues.push({
-        id: nextId(),
-        type: 'UNIT_MISMATCH',
-        severity: 'High',
-        rowId: row.id,
-        period: row.period,
-        facility: row.facility,
-        utility_type: uType,
-        source_file: row.source_file,
-        description: `Non-canonical unit "${row.unit}" (${row.quantity} ${row.unit}); expected "${conv.canonical}".`,
-        proposedFix: `Convert ${row.quantity} ${row.unit} × ${conv.factor} → ${convertedQty.toLocaleString()} ${conv.canonical}`,
-        fixPayload: { convertedQty, canonicalUnit: conv.canonical, factor: conv.factor },
-        resolved: false,
-        resolutionNote: ''
-      });
-    }
-  });
-
-  // 3. Negative Values
-  rawRows.forEach(row => {
-    if (Number(row.quantity) < 0) {
-      const absVal = Math.abs(Number(row.quantity));
+    if (issues.length < MAX_ISSUES && qtyNum < 0) {
+      const absVal = Math.abs(qtyNum);
       issues.push({
         id: nextId(),
         type: 'NEGATIVE_VALUE',
@@ -115,127 +140,119 @@ export function detectDataQualityIssues(rawRows, canonicalFacilities = []) {
         resolutionNote: ''
       });
     }
-  });
 
-  // 4. Duplicate Bill Rows
-  const seenKeys = new Map();
-  rawRows.forEach(row => {
-    const key = `${row.period}|${String(row.facility).trim()}|${normalizeUtilityType(row.utility_type)}|${Math.round(Number(row.quantity))}`;
-    if (seenKeys.has(key)) {
-      const orig = seenKeys.get(key);
-      issues.push({
-        id: nextId(),
-        type: 'DUPLICATE_ROW',
-        severity: 'High',
-        rowId: row.id,
-        period: row.period,
-        facility: row.facility,
-        utility_type: row.utility_type,
-        source_file: row.source_file,
-        description: `Duplicate record matches ${orig.id} (${orig.source_file}) for ${row.period}.`,
-        proposedFix: `Remove duplicate row ${row.id} to prevent double-counting`,
-        fixPayload: { removeRow: true, duplicateOf: orig.id },
-        resolved: false,
-        resolutionNote: ''
-      });
-    } else {
-      seenKeys.set(key, row);
+    if (issues.length < MAX_ISSUES) {
+      const key = `${row.period}|${String(row.facility).trim()}|${uType}|${Math.round(qtyNum)}`;
+      if (seenKeys.has(key)) {
+        const orig = seenKeys.get(key);
+        issues.push({
+          id: nextId(),
+          type: 'DUPLICATE_ROW',
+          severity: 'High',
+          rowId: row.id,
+          period: row.period,
+          facility: row.facility,
+          utility_type: row.utility_type,
+          source_file: row.source_file,
+          description: `Duplicate record matches ${orig.id} (${orig.source_file}) for ${row.period}.`,
+          proposedFix: `Remove duplicate row ${row.id} to prevent double-counting`,
+          fixPayload: { removeRow: true, duplicateOf: orig.id },
+          resolved: false,
+          resolutionNote: ''
+        });
+      } else {
+        seenKeys.set(key, row);
+      }
     }
-  });
+  }
 
-  // 5. Missing Billing Periods for core utilities (electricity, natural_gas, water_sewer)
+  // 5. Missing Billing Periods (O(N) via pre-grouped Map)
   const allPeriods = [...new Set(rawRows.map(r => r.period).filter(Boolean))].sort();
-  const coreUtilities = ['electricity', 'natural_gas', 'water_sewer'];
-  knownFacilities.forEach(fac => {
-    coreUtilities.forEach(uType => {
-      const facRows = rawRows.filter(
-        r => levenshtein(String(r.facility || ''), fac) <= 3 && normalizeUtilityType(r.utility_type) === uType
-      );
-      if (facRows.length < 3) return;
-      const presentPeriods = new Set(facRows.map(r => r.period));
+  if (allPeriods.length <= 60) {
+    groupMap.forEach((facRows, gKey) => {
+      if (issues.length >= MAX_ISSUES || facRows.length < 3) return;
+      const [fac, uType] = gKey.split('||');
+      const byPeriod = new Map();
+      facRows.forEach(r => byPeriod.set(r.period, r));
       allPeriods.forEach((p, idx) => {
-        if (!presentPeriods.has(p)) {
-          // Impute from neighboring months
-          const prev = facRows.find(r => r.period === allPeriods[idx - 1]);
-          const next = facRows.find(r => r.period === allPeriods[idx + 1]);
-          const neighbors = [prev, next].filter(Boolean);
-          const avgQty = neighbors.length
-            ? Math.round(neighbors.reduce((s, r) => s + Math.abs(Number(r.quantity)), 0) / neighbors.length)
-            : Math.round(facRows.reduce((s, r) => s + Math.abs(Number(r.quantity)), 0) / facRows.length);
-          const avgCost = neighbors.length
-            ? Math.round(neighbors.reduce((s, r) => s + Number(r.cost_usd || 0), 0) / neighbors.length * 100) / 100
-            : 0;
-          const canonicalUnit = EMISSION_FACTORS[uType]?.canonicalUnit || facRows[0].unit;
-          issues.push({
-            id: nextId(),
-            type: 'MISSING_PERIOD',
-            severity: 'Medium',
-            rowId: null,
-            period: p,
-            facility: fac,
-            utility_type: uType,
-            source_file: 'Gap Detection Engine',
-            description: `Missing ${EMISSION_FACTORS[uType]?.label || uType} bill for ${fac} in ${p}.`,
-            proposedFix: `Impute ${avgQty.toLocaleString()} ${canonicalUnit} (adjacent-month average, flagged as Estimated)`,
-            fixPayload: {
-              imputeRow: {
-                id: `IMP-${p.replace('-', '')}-${uType.slice(0, 3).toUpperCase()}`,
-                period: p,
-                facility: fac,
-                egrid_subregion: facRows[0].egrid_subregion || 'SRVC',
-                utility_type: uType,
-                quantity: avgQty,
-                unit: canonicalUnit,
-                cost_usd: avgCost,
-                peak_kw: null,
-                source_file: 'Imputed (Adjacent-Month Avg)',
-                data_status: 'Estimated'
-              }
-            },
-            resolved: false,
-            resolutionNote: ''
-          });
-        }
+        if (issues.length >= MAX_ISSUES || byPeriod.has(p)) return;
+        const prev = byPeriod.get(allPeriods[idx - 1]);
+        const next = byPeriod.get(allPeriods[idx + 1]);
+        const neighbors = [prev, next].filter(Boolean);
+        const avgQty = neighbors.length
+          ? Math.round(neighbors.reduce((s, r) => s + Math.abs(Number(r.quantity)), 0) / neighbors.length)
+          : Math.round(facRows.reduce((s, r) => s + Math.abs(Number(r.quantity)), 0) / facRows.length);
+        const avgCost = neighbors.length
+          ? Math.round(neighbors.reduce((s, r) => s + Number(r.cost_usd || 0), 0) / neighbors.length * 100) / 100
+          : 0;
+        const canonicalUnit = EMISSION_FACTORS[uType]?.canonicalUnit || facRows[0].unit;
+        issues.push({
+          id: nextId(),
+          type: 'MISSING_PERIOD',
+          severity: 'Medium',
+          rowId: null,
+          period: p,
+          facility: fac,
+          utility_type: uType,
+          source_file: 'Gap Detection Engine',
+          description: `Missing ${EMISSION_FACTORS[uType]?.label || uType} bill for ${fac} in ${p}.`,
+          proposedFix: `Impute ${avgQty.toLocaleString()} ${canonicalUnit} (adjacent-month average, flagged as Estimated)`,
+          fixPayload: {
+            imputeRow: {
+              id: `IMP-${p.replace('-', '')}-${uType.slice(0, 3).toUpperCase()}`,
+              period: p,
+              facility: fac,
+              egrid_subregion: facRows[0].egrid_subregion || 'SRVC',
+              utility_type: uType,
+              quantity: avgQty,
+              unit: canonicalUnit,
+              cost_usd: avgCost,
+              peak_kw: null,
+              source_file: 'Imputed (Adjacent-Month Avg)',
+              data_status: 'Estimated'
+            }
+          },
+          resolved: false,
+          resolutionNote: ''
+        });
       });
     });
-  });
+  }
 
-  // 6. Statistical Outliers (Z-score > 2.5 within facility + utility)
-  knownFacilities.forEach(fac => {
-    coreUtilities.forEach(uType => {
-      const group = rawRows
-        .filter(r => levenshtein(String(r.facility || ''), fac) <= 3 && normalizeUtilityType(r.utility_type) === uType)
-        .map(r => {
-          const conv = getUnitConversionFactor(uType, r.unit);
-          return { row: r, val: Math.abs(Number(r.quantity)) * conv.factor };
+  // 6. Statistical Outliers (O(N) via pre-grouped Map)
+  groupMap.forEach((facRows, gKey) => {
+    if (issues.length >= MAX_ISSUES || facRows.length < 6) return;
+    const [fac, uType] = gKey.split('||');
+    const group = facRows.map(r => {
+      const conv = getUnitConversionFactor(uType, r.unit);
+      return { row: r, val: Math.abs(Number(r.quantity)) * conv.factor };
+    });
+    const mean = group.reduce((s, g) => s + g.val, 0) / group.length;
+    const variance = group.reduce((s, g) => s + Math.pow(g.val - mean, 2), 0) / group.length;
+    const std = Math.sqrt(variance);
+    if (std === 0) return;
+
+    group.forEach(({ row, val }) => {
+      if (issues.length >= MAX_ISSUES) return;
+      const z = (val - mean) / std;
+      if (z > 2.5) {
+        const normalized = Math.round(mean);
+        issues.push({
+          id: nextId(),
+          type: 'STATISTICAL_OUTLIER',
+          severity: 'Medium',
+          rowId: row.id,
+          period: row.period,
+          facility: row.facility,
+          utility_type: uType,
+          source_file: row.source_file,
+          description: `Outlier spike (${val.toLocaleString()} vs mean ${Math.round(mean).toLocaleString()}, z = ${z.toFixed(1)}σ) — likely estimated catch-up bill.`,
+          proposedFix: `Normalize outlier to facility mean (${normalized.toLocaleString()} ${EMISSION_FACTORS[uType]?.canonicalUnit || row.unit})`,
+          fixPayload: { normalizedQty: normalized, zScore: z },
+          resolved: false,
+          resolutionNote: ''
         });
-      if (group.length < 6) return;
-      const mean = group.reduce((s, g) => s + g.val, 0) / group.length;
-      const variance = group.reduce((s, g) => s + Math.pow(g.val - mean, 2), 0) / group.length;
-      const std = Math.sqrt(variance);
-      if (std === 0) return;
-
-      group.forEach(({ row, val }) => {
-        const z = (val - mean) / std;
-        if (z > 2.5) {
-          const normalized = Math.round(mean);
-          issues.push({
-            id: nextId(),
-            type: 'STATISTICAL_OUTLIER',
-            severity: 'Medium',
-            rowId: row.id,
-            period: row.period,
-            facility: row.facility,
-            utility_type: uType,
-            source_file: row.source_file,
-            description: `Outlier spike (${val.toLocaleString()} vs mean ${Math.round(mean).toLocaleString()}, z = ${z.toFixed(1)}σ) — likely estimated catch-up bill.`,
-            proposedFix: `Normalize outlier to facility mean (${normalized.toLocaleString()} ${EMISSION_FACTORS[uType]?.canonicalUnit || row.unit})`,
-            fixPayload: { normalizedQty: normalized, zScore: z },
-            resolved: false,
-            resolutionNote: ''
-          });
-        }
-      });
+      }
     });
   });
 

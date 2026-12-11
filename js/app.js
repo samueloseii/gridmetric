@@ -289,22 +289,31 @@ function renderChart(id, config) {
   state.charts[id] = new window.Chart(canvas.getContext('2d'), config);
 }
 
-function renderAll() {
-  const ctx = computeContext();
+function renderActiveView(ctx) {
+  switch (state.activeView) {
+    case 'overview': renderOverview(ctx); break;
+    case 'reconcile': renderReconcile(ctx); break;
+    case 'ai': renderAIView(ctx); break;
+    case 'ghg': renderGHGView(ctx); break;
+    case 'pivot': renderPivotView(ctx); break;
+    case 'engineering': renderEngineering(ctx); break;
+    case 'powerquery': renderPowerQuery(ctx); break;
+    case 'reports': renderReports(ctx); break;
+    default: renderReconcile(ctx);
+  }
+}
+
+function renderAll(forceRecompute = true) {
+  const ctx = forceRecompute || !state._cachedCtx ? computeContext() : state._cachedCtx;
+  state._cachedCtx = ctx;
 
   // Update sidebar badge
   const badge = document.getElementById('nav-issue-badge');
   badge.textContent = ctx.dq.openCount;
   badge.className = 'nav-badge ' + (ctx.dq.openCount > 0 ? 'warn' : 'clean');
 
-  renderOverview(ctx);
-  renderReconcile(ctx);
-  renderAIView(ctx);
-  renderGHGView(ctx);
-  renderPivotView(ctx);
-  renderEngineering(ctx);
-  renderPowerQuery(ctx);
-  renderReports(ctx);
+  // Lazy-render ONLY the currently visible view for instant responsiveness on large datasets
+  renderActiveView(ctx);
 }
 
 function buildPivotData(ctx) {
@@ -505,7 +514,7 @@ function navigateTo(target) {
   document.querySelectorAll('.view').forEach(v => v.classList.toggle('active', v.id === `view-${target}`));
   document.querySelectorAll('#stepper-bar .step-pill').forEach(s => s.classList.toggle('active', s.dataset.goto === target));
   document.getElementById('view-title').textContent = VIEW_TITLES[target] || 'GridMetric';
-  renderAll();
+  renderAll(false);
 }
 
 function renderOverview(ctx) {
@@ -751,12 +760,16 @@ function renderReconcile(ctx) {
     </div>
   `;
 
-  // Issues Queue Table
+  // Issues Queue Table (cap DOM at first 100 rows for instant speed on huge datasets)
   if (!issues.length) {
     document.getElementById('reconcile-issues-table').innerHTML =
       '<p style="color:#059669;font-weight:600;margin:4px 0;">No data quality anomalies detected in the active dataset.</p>';
   } else {
-    document.getElementById('reconcile-issues-table').innerHTML = `
+    const visibleIssues = issues.slice(0, 100);
+    const capNote = issues.length > 100
+      ? `<p class="card-sub" style="margin-bottom:8px;">Showing first 100 of <strong>${issues.length.toLocaleString()}</strong> detected anomalies for speed — click <strong>Auto-Resolve All Issues</strong> to resolve all at once.</p>`
+      : '';
+    document.getElementById('reconcile-issues-table').innerHTML = capNote + `
       <table>
         <thead>
           <tr>
@@ -770,7 +783,7 @@ function renderReconcile(ctx) {
           </tr>
         </thead>
         <tbody>
-          ${issues.map(i => `
+          ${visibleIssues.map(i => `
             <tr>
               <td class="mono">${i.id}</td>
               <td class="mono">${i.type}</td>
@@ -1320,6 +1333,8 @@ function wireEvents() {
   const handleFiles = async fileList => {
     const firstFile = fileList[0];
     if (!firstFile) return;
+    showToast(`Reading ${firstFile.name} (${Math.max(1, Math.round(firstFile.size / 1024)).toLocaleString()} KB)...`);
+    await new Promise(r => setTimeout(r, 20));
     try {
       const inspected = await inspectUploadedFile(firstFile);
       if (!inspected.allRawRows.length) {
@@ -1327,7 +1342,7 @@ function wireEvents() {
         return;
       }
       openColumnMapper(inspected);
-      showToast(`Loaded ${firstFile.name} — verify column mapping and click Analyze.`);
+      showToast(`Loaded ${firstFile.name} (${inspected.allRawRows.length.toLocaleString()} rows) — review mapping and click Analyze.`);
     } catch (err) {
       showToast(`Could not parse ${firstFile.name}: ${err.message}`);
     }
