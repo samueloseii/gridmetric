@@ -310,7 +310,7 @@ const FIELD_ALIASES = {
   utility_type: ['utility_type', 'utility', 'stream', 'fuel', 'fuel_type', 'energy_type', 'category', 'service_type', 'resource'],
   quantity: ['quantity', 'usage', 'consumption', 'amount', 'value', 'usage_amt', 'kwh', 'therms', 'volume', 'qty'],
   unit: ['unit', 'uom', 'units', 'unit_of_measure'],
-  cost_usd: ['cost_usd', 'cost', 'spend', 'total_cost', 'bill_usd', 'bill_total', 'charges', 'amount_usd', 'invoice_amount'],
+  cost_usd: ['cost_usd', 'cost', 'spend', 'total_cost', 'total_bill', 'bill_cost', 'bill_usd', 'bill_total', 'charges', 'amount_usd', 'invoice_amount', 'total_spend'],
   peak_kw: ['peak_kw', 'demand_kw', 'max_kw', 'peak_demand', 'kw'],
   egrid_subregion: ['egrid_subregion', 'egrid', 'grid_region', 'subregion', 'region']
 };

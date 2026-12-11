@@ -359,7 +359,8 @@ export function renderFrameworkReport(framework, ctx) {
  * Exports a genuine 8-sheet audit-ready Excel Workbook (.xlsx) via SheetJS.
  */
 export function exportExcelWorkbook(ctx) {
-  const { dataset, cleanedRows, issues, ghg, ecm, pqSuite, auditLog, yearFilter } = ctx;
+  const { dataset, issues = [], ghg, ecm, pqSuite = [], auditLog = [], yearFilter = 'ALL' } = ctx;
+  const cleanedRows = ctx.cleanedRows || ctx.reconciledRows || [];
   const wb = window.XLSX.utils.book_new();
 
   // Sheet 1: Executive Summary
