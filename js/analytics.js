@@ -1,4 +1,4 @@
-import { EMISSION_FACTORS, EGRID_SUBREGIONS, getUnitConversionFactor } from './factors.js';
+import { EMISSION_FACTORS, EGRID_SUBREGIONS, getUnitConversionFactor, resolveGridRegion } from './factors.js';
 
 /**
  * Core GHG Inventory, Facility Scorecard, ISO 50001 EnPI Regression / CUSUM,
@@ -39,16 +39,26 @@ export function calculateGHGInventory(rows, productionRows, options = {}) {
   let totalWaterKgal = 0;
   let wasteLandfillTons = 0;
   let wasteRecycledTons = 0;
+  let missingRowsCount = 0;
+  let unmappedRowsCount = 0;
 
   const byCategory = {};
   const byMonth = {};
+  const byYear = {};
   const byFacility = {};
   const detailLines = {};
 
   filtered.forEach(row => {
+    if (row.quantity === null || row.quantity === undefined || row.quantity === '' || Number.isNaN(Number(row.quantity))) {
+      missingRowsCount++;
+      return;
+    }
     const uType = row.utility_type;
     const ef = EMISSION_FACTORS[uType];
-    if (!ef) return;
+    if (!ef) {
+      unmappedRowsCount++;
+      return;
+    }
 
     // Ensure canonical quantity even if an issue is not yet resolved
     const conv = getUnitConversionFactor(uType, row.unit);
@@ -62,11 +72,10 @@ export function calculateGHGInventory(rows, productionRows, options = {}) {
     let factorSource = ef.source;
 
     if (uType === 'electricity') {
-      const rowEgrid = (row.egrid_subregion && EGRID_SUBREGIONS[row.egrid_subregion])
-        ? EGRID_SUBREGIONS[row.egrid_subregion]
-        : egridInfo;
+      const resolvedCode = resolveGridRegion(row.egrid_subregion, egridInfo.code);
+      const rowEgrid = EGRID_SUBREGIONS[resolvedCode] || egridInfo;
       appliedFactor = rowEgrid.kgCO2ePerKWh;
-      factorSource = `EPA eGRID2023 Rev. 2 (${rowEgrid.code})`;
+      factorSource = `${rowEgrid.source || 'EPA eGRID2023 Rev. 2'} (${rowEgrid.code})`;
       tco2eLoc = (qty * appliedFactor) / 1000;
       tco2eMkt = tco2eLoc * (1 - recPct / 100);
       totalElecKwh += qty;
@@ -122,8 +131,12 @@ export function calculateGHGInventory(rows, productionRows, options = {}) {
     detailLines[uType].tco2eLocation += tco2eLoc;
     detailLines[uType].tco2eMarket += tco2eMkt;
 
-    // Monthly aggregation
+    // Monthly & Yearly aggregation
     const p = row.period || 'Unknown';
+    const yr = String(p).slice(0, 4);
+    if (/^\d{4}$/.test(yr)) {
+      byYear[yr] = (byYear[yr] || 0) + activeEmissions;
+    }
     if (!byMonth[p]) {
       byMonth[p] = { period: p, scope1: 0, scope2: 0, scope3: 0, total: 0, cost: 0, elecKwh: 0, gasTherms: 0 };
     }
@@ -188,6 +201,18 @@ export function calculateGHGInventory(rows, productionRows, options = {}) {
   const totalWaste = wasteLandfillTons + wasteRecycledTons;
   const wasteDiversionPct = totalWaste > 0 ? (wasteRecycledTons / totalWaste) * 100 : 0;
 
+  // Automatic Base-Year vs Reporting-Year YoY change when 2+ years exist
+  const yearsSorted = Object.keys(byYear).sort();
+  let yoy = null;
+  if (yearsSorted.length >= 2) {
+    const baseYear = yearsSorted[0];
+    const latestYear = yearsSorted[yearsSorted.length - 1];
+    const baseTco2e = byYear[baseYear];
+    const latestTco2e = byYear[latestYear];
+    const changePct = baseTco2e > 0 ? ((latestTco2e - baseTco2e) / baseTco2e) * 100 : 0;
+    yoy = { baseYear, latestYear, baseTco2e, latestTco2e, changePct };
+  }
+
   return {
     scope1,
     scope2: activeScope2,
@@ -197,6 +222,9 @@ export function calculateGHGInventory(rows, productionRows, options = {}) {
     totalTco2e,
     totalTco2eLocation,
     totalTco2eMarket,
+    missingRowsCount,
+    unmappedRowsCount,
+    yoy,
     totalCostUsd,
     totalMmbtu,
     totalElecKwh,

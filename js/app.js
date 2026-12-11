@@ -1,4 +1,4 @@
-import { EGRID_SUBREGIONS, EMISSION_FACTORS, FACTOR_METADATA } from './factors.js';
+import { EGRID_SUBREGIONS, EMISSION_FACTORS, FACTOR_METADATA, getUnitConversionFactor, resolveGridRegion } from './factors.js';
 import { getSampleDatasets, generateSampleMessyCSV } from './sample-data.js';
 import {
   detectDataQualityIssues,
@@ -342,15 +342,17 @@ function buildPivotData(ctx) {
   const valField = document.getElementById('pivot-val-field')?.value || 'tco2e';
   const aggField = document.getElementById('pivot-agg-field')?.value || 'sum';
 
-  const egridFactor = (EGRID_SUBREGIONS[state.egridOverride] || EGRID_SUBREGIONS.USAVG).kgCO2ePerKWh;
   const rows = (ctx.cleanedRows || []).filter(r => {
+    if (r.quantity === null || r.quantity === undefined || r.quantity === '' || Number.isNaN(Number(r.quantity))) return false;
     if (state.facilityFilter !== 'ALL' && r.facility !== state.facilityFilter) return false;
     if (state.yearFilter !== 'ALL' && !String(r.period || '').startsWith(state.yearFilter)) return false;
     return true;
   }).map(r => {
     const ef = EMISSION_FACTORS[r.utility_type];
-    const rowEgrid = (r.egrid_subregion && EGRID_SUBREGIONS[r.egrid_subregion]) ? EGRID_SUBREGIONS[r.egrid_subregion].kgCO2ePerKWh : egridFactor;
-    const qty = Number(r.quantity || 0);
+    const resolvedReg = resolveGridRegion(r.egrid_subregion, state.egridOverride || 'USAVG');
+    const rowEgrid = (EGRID_SUBREGIONS[resolvedReg] || EGRID_SUBREGIONS.USAVG).kgCO2ePerKWh;
+    const conv = getUnitConversionFactor(r.utility_type, r.unit);
+    const qty = Math.max(0, Number(r.quantity || 0) * (conv.known ? conv.factor : 1));
     const tco2e = r.utility_type === 'electricity'
       ? (qty * rowEgrid) / 1000
       : (ef ? (qty * ef.kgCO2ePerUnit) / 1000 : 0);
@@ -361,7 +363,7 @@ function buildPivotData(ctx) {
       year: String(r.period || '').slice(0, 4) || 'Unknown',
       utility_type: ef ? ef.label : (r.utility_type || 'Other'),
       scope: ef ? ef.scope : 'Scope 3',
-      egrid_subregion: r.egrid_subregion || state.egridOverride || 'USAVG',
+      egrid_subregion: resolvedReg,
       source_file: r.source_file || 'Uploaded',
       tco2e,
       cost_usd: Number(r.cost_usd || 0),
@@ -574,29 +576,33 @@ function renderOverview(ctx) {
     } else {
       const topCat = ghg.categories[0];
       const topCatPct = ghg.totalTco2e > 0 && topCat ? (topCat.tco2e / ghg.totalTco2e * 100) : 0;
-      const topFac = [...(ghg.facilities || [])].sort((a, b) => b.totalTco2e - a.totalTco2e)[0];
-      const topFacPct = ghg.totalTco2e > 0 && topFac ? (topFac.totalTco2e / ghg.totalTco2e * 100) : 0;
+      const topFac = [...(ghg.facilities || [])].sort((a, b) => (b.total || 0) - (a.total || 0))[0];
+      const topFacVal = topFac ? (topFac.total || 0) : 0;
+      const topFacPct = ghg.totalTco2e > 0 && topFac ? (topFacVal / ghg.totalTco2e * 100) : 0;
       const recPotential = ghg.scope2Location || 0;
+      const yoyNote = ghg.yoy
+        ? ` YoY (${ghg.yoy.baseYear}→${ghg.yoy.latestYear}): <strong>${ghg.yoy.changePct >= 0 ? '+' : ''}${fmt(ghg.yoy.changePct, 1)}%</strong>.`
+        : '';
       briefEl.innerHTML = `
         <div class="insight-card info">
           <div class="insight-title">1. Primary Emission Driver</div>
-          <p><strong>${escapeHtml(topCat ? topCat.label : 'N/A')}</strong> (${escapeHtml(topCat ? topCat.scope : '')}) accounts for <strong>${fmt(topCatPct, 1)}%</strong> of your total footprint (${fmt(topCat ? topCat.tco2e : 0, 1)} tCO₂e).</p>
+          <p><strong>${escapeHtml(topCat ? topCat.label : 'N/A')}</strong> (${escapeHtml(topCat ? topCat.scope : '')}) accounts for <strong>${fmt(topCatPct, 1)}%</strong> of your footprint (${fmt(topCat ? topCat.tco2e : 0, 1)} tCO₂e).${yoyNote}</p>
         </div>
         <div class="insight-card info">
           <div class="insight-title">2. Highest-Impact Facility</div>
-          <p><strong>${escapeHtml(topFac ? topFac.facility : 'N/A')}</strong> drives <strong>${fmt(topFacPct, 1)}%</strong> of emissions (${fmt(topFac ? topFac.totalTco2e : 0, 1)} tCO₂e) and <strong>${fmtUsd(topFac ? topFac.costUsd : 0)}</strong> in utility spend.</p>
+          <p><strong>${escapeHtml(topFac ? topFac.facility : 'N/A')}</strong> drives <strong>${fmt(topFacPct, 1)}%</strong> of emissions (${fmt(topFacVal, 1)} tCO₂e) and <strong>${fmtUsd(topFac ? topFac.cost : 0)}</strong> in utility spend.</p>
         </div>
-        <div class="insight-card ${dq.openCount > 0 ? 'warn' : 'success'}">
-          <div class="insight-title">3. Data Quality &amp; Audit Readiness</div>
-          <p>${dq.openCount > 0
-            ? `<strong>${dq.openCount} open anomaly(s)</strong> remain in Step 1 (${dq.score}% audit score). Resolve them before final reporting.`
+        <div class="insight-card ${(dq.openCount > 0 || ghg.missingRowsCount > 0 || ghg.unmappedRowsCount > 0) ? 'warn' : 'success'}">
+          <div class="insight-title">3. Data Completeness &amp; Audit Readiness</div>
+          <p>${(dq.openCount > 0 || ghg.missingRowsCount > 0 || ghg.unmappedRowsCount > 0)
+            ? `<strong>${dq.openCount} open anomaly(s)</strong> (${ghg.missingRowsCount} missing value(s), ${ghg.unmappedRowsCount} unmapped stream(s)). Audit score: <strong>${dq.score}%</strong>.`
             : `<strong>100% reconciled</strong> (${ctx.cleanedRows.length.toLocaleString()} records verified, ${dq.resolvedCount} fixes logged to Audit Trail).`}</p>
         </div>
         <div class="insight-card success">
-          <div class="insight-title">4. Highest-Leverage Next Move</div>
+          <div class="insight-title">4. Scope 2 Dual-Reporting &amp; Action Priority</div>
           <p>${recPotential > 0
-            ? `Procuring 100% RECs / green power tariffs could abate up to <strong>${fmt(recPotential, 1)} tCO₂e</strong> of Market-Based Scope 2 emissions (model in Step 2).`
-            : `Focus on direct fuel efficiency and supplier engagement; export your 10-sheet Excel workbook in Step 5 to continue custom modeling.`}</p>
+            ? `Scope 2 Location: <strong>${fmt(ghg.scope2Location, 1)} tCO₂e</strong> | Market: <strong>${fmt(ghg.scope2Market, 1)} tCO₂e</strong> (never summed). 100% RECs can abate up to <strong>${fmt(recPotential, 1)} tCO₂e</strong>.`
+            : `Focus on direct fuel efficiency and Scope 3 supplier engagement; export your 10-sheet Excel workbook in Step 5 to continue custom modeling.`}</p>
         </div>
       `;
     }

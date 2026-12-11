@@ -1,4 +1,4 @@
-import { normalizeUtilityType, getUnitConversionFactor, EMISSION_FACTORS } from './factors.js';
+import { normalizeUtilityType, getUnitConversionFactor, EMISSION_FACTORS, resolveGridRegion } from './factors.js';
 
 function levenshtein(a, b) {
   const s = a.toLowerCase().trim();
@@ -91,7 +91,45 @@ export function detectDataQualityIssues(rawRows, canonicalFacilities = []) {
   for (let i = 0; i < rawRows.length; i++) {
     const row = rawRows[i];
     const uType = normalizeUtilityType(row.utility_type);
-    const qtyNum = Number(row.quantity);
+    const isMissingQty = row.quantity === null || row.quantity === undefined || row.quantity === '' || Number.isNaN(Number(row.quantity));
+    const qtyNum = isMissingQty ? null : Number(row.quantity);
+
+    if (issues.length < MAX_ISSUES && isMissingQty) {
+      issues.push({
+        id: nextId(),
+        type: 'MISSING_VALUE',
+        severity: 'High',
+        rowId: row.id,
+        period: row.period,
+        facility: row.facility,
+        utility_type: uType,
+        source_file: row.source_file,
+        description: `Missing or N/A quantity for ${row.facility} (${uType}, ${row.period}). Never treated as zero automatically.`,
+        proposedFix: `Flag for data owner follow-up (or estimate using facility average)`,
+        fixPayload: { missingValue: true },
+        resolved: false,
+        resolutionNote: ''
+      });
+      continue;
+    }
+
+    if (issues.length < MAX_ISSUES && !EMISSION_FACTORS[uType]) {
+      issues.push({
+        id: nextId(),
+        type: 'UNMAPPED_FACTOR',
+        severity: 'High',
+        rowId: row.id,
+        period: row.period,
+        facility: row.facility,
+        utility_type: uType,
+        source_file: row.source_file,
+        description: `No approved emission factor found for stream "${row.utility_type}" — 0 tCO₂e applied until mapped.`,
+        proposedFix: `Review stream name or map to an approved EPA / DEFRA category`,
+        fixPayload: { unmappedStream: row.utility_type },
+        resolved: false,
+        resolutionNote: ''
+      });
+    }
 
     if (coreSet.has(uType)) {
       const facKey = typoCache.get(String(row.facility || '')) || String(row.facility || '').trim();
@@ -293,6 +331,10 @@ export function buildReconciledRows(rawRows, issues) {
       rowPatches.set(issue.rowId, p);
     } else if (issue.type === 'MISSING_PERIOD' && issue.fixPayload.imputeRow) {
       imputedRows.push({ ...issue.fixPayload.imputeRow });
+    } else if (issue.type === 'MISSING_VALUE') {
+      const p = rowPatches.get(issue.rowId) || {};
+      p.data_status = 'Missing (Reviewed)';
+      rowPatches.set(issue.rowId, p);
     }
   });
 
@@ -329,7 +371,7 @@ const FIELD_ALIASES = {
   unit: ['unit', 'uom', 'units', 'unit_of_measure'],
   cost_usd: ['cost_usd', 'cost', 'spend', 'total_cost', 'total_bill', 'bill_cost', 'bill_usd', 'bill_total', 'charges', 'amount_usd', 'invoice_amount', 'total_spend'],
   peak_kw: ['peak_kw', 'demand_kw', 'max_kw', 'peak_demand', 'kw'],
-  egrid_subregion: ['egrid_subregion', 'egrid', 'grid_region', 'subregion', 'region']
+  egrid_subregion: ['egrid_subregion', 'egrid', 'grid_region', 'subregion', 'region', 'country', 'grid', 'location_region']
 };
 
 export function autoSuggestMapping(headers) {
@@ -454,8 +496,11 @@ export function applyColumnMapping(rawJsonRows, mapping, fileName = 'Uploaded_Fi
   const parseNumOrNull = val => {
     if (val === '' || val === null || val === undefined) return null;
     if (typeof val === 'number') return Number.isNaN(val) ? null : val;
-    const cleaned = String(val).replace(/[$,%\s]/g, '').replace(/^\((.+)\)$/, '-$1');
-    if (cleaned === '' || cleaned === '-' || cleaned.toLowerCase() === 'n/a') return null;
+    const cleaned = String(val)
+      .replace(/[$£€¥₹,%\s]/g, '')
+      .replace(/^(USD|EUR|GBP|CAD|AUD)/i, '')
+      .replace(/^\((.+)\)$/, '-$1');
+    if (cleaned === '' || cleaned === '-' || cleaned.toLowerCase() === 'n/a' || cleaned.toLowerCase() === 'null') return null;
     const n = Number(cleaned);
     return Number.isNaN(n) ? null : n;
   };
@@ -494,7 +539,7 @@ export function applyColumnMapping(rawJsonRows, mapping, fileName = 'Uploaded_Fi
       const period = mapping.period ? parsePeriod(r[mapping.period]) : '2026-01';
       const facility = mapping.facility ? String(r[mapping.facility] || 'Primary Facility').trim() : 'Primary Facility';
       const egrid_subregion = mapping.egrid_subregion && r[mapping.egrid_subregion]
-        ? String(r[mapping.egrid_subregion]).toUpperCase().trim()
+        ? resolveGridRegion(r[mapping.egrid_subregion], defaultEgrid)
         : defaultEgrid;
       const totalRowCost = mapping.cost_usd ? (parseNumOrNull(r[mapping.cost_usd]) || 0) : 0;
       const nonEmptyCols = wideCols.filter(wc => parseNumOrNull(r[wc.header]) !== null);
@@ -534,7 +579,7 @@ export function applyColumnMapping(rawJsonRows, mapping, fileName = 'Uploaded_Fi
       const cost_usd = mapping.cost_usd ? (parseNumOrNull(r[mapping.cost_usd]) || 0) : 0;
       const peak_kw = mapping.peak_kw && r[mapping.peak_kw] !== '' ? parseNumOrNull(r[mapping.peak_kw]) : null;
       const egrid_subregion = mapping.egrid_subregion && r[mapping.egrid_subregion]
-        ? String(r[mapping.egrid_subregion]).toUpperCase().trim()
+        ? resolveGridRegion(r[mapping.egrid_subregion], defaultEgrid)
         : defaultEgrid;
 
       return {
@@ -550,8 +595,7 @@ export function applyColumnMapping(rawJsonRows, mapping, fileName = 'Uploaded_Fi
         data_status: quantity === null ? 'Missing' : 'Verified',
         source_file: fileName
       };
-    })
-    .filter(r => r.quantity !== null);
+    });
 }
 
 /**
