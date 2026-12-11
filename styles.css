@@ -1025,6 +1025,46 @@ tr:hover td {
   font-size: 13px;
 }
 
+.step-meta {
+  font-style: normal;
+  font-size: 11px;
+  font-weight: 500;
+  opacity: 0.85;
+}
+
+.step-pill.done {
+  background: #ecfdf5;
+  border-color: #a7f3d0;
+  color: #065f46;
+}
+
+.step-pill.done span {
+  background: var(--emerald-500);
+  color: #ffffff;
+}
+
+.step-pill.active.done {
+  background: var(--navy-900);
+  border-color: var(--navy-900);
+  color: #ffffff;
+}
+
+.pipeline-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  flex-wrap: wrap;
+  background: linear-gradient(90deg, #f8fafc 0%, #ecfdf5 100%);
+  border: 1px solid #a7f3d0;
+}
+
+.pipeline-footer strong {
+  display: block;
+  font-size: 14px;
+  color: var(--navy-900);
+}
+
 /* Upload Hero */
 .upload-hero {
   background: linear-gradient(135deg, var(--navy-900) 0%, #163059 100%);

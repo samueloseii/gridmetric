@@ -7,7 +7,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="styles.css?v=20261211d" />
+  <link rel="stylesheet" href="styles.css?v=20261211e" />
   <!-- Chart.js for interactive analytics -->
   <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.4/dist/chart.umd.min.js"></script>
   <!-- SheetJS for real .xlsx / .csv ingestion & multi-sheet Excel export -->
@@ -32,44 +32,44 @@
         </div>
       </div>
 
-      <div class="nav-section-label">GUIDED WORKFLOW</div>
+      <div class="nav-section-label">SUSTAINABILITY PIPELINE</div>
       <nav class="nav-list" id="main-nav">
         <button class="nav-item active" data-view="reconcile">
           <span class="nav-icon">1</span>
           <span>Upload &amp; Clean Data</span>
           <span class="nav-badge warn" id="nav-issue-badge">0</span>
         </button>
-        <button class="nav-item" data-view="ai">
-          <span class="nav-icon">✦</span>
-          <span>AI Analyst &amp; Copilot</span>
-        </button>
-        <button class="nav-item" data-view="overview">
-          <span class="nav-icon">◈</span>
-          <span>Executive Overview</span>
-        </button>
         <button class="nav-item" data-view="ghg">
-          <span class="nav-icon">◎</span>
-          <span>GHG Calculator</span>
+          <span class="nav-icon">2</span>
+          <span>Calculate GHG &amp; KPIs</span>
         </button>
         <button class="nav-item" data-view="pivot">
-          <span class="nav-icon">⊞</span>
-          <span>Pivot Table &amp; Explorer</span>
+          <span class="nav-icon">3</span>
+          <span>Pivot &amp; Power Query</span>
         </button>
-        <button class="nav-item" data-view="engineering">
-          <span class="nav-icon">⚡</span>
-          <span>Engineering &amp; Savings</span>
+        <button class="nav-item" data-view="overview">
+          <span class="nav-icon">4</span>
+          <span>Findings &amp; Targets</span>
+        </button>
+        <button class="nav-item" data-view="reports">
+          <span class="nav-icon">5</span>
+          <span>Export to Excel &amp; Word</span>
         </button>
       </nav>
 
-      <div class="nav-section-label">EXCEL &amp; DELIVERABLES</div>
+      <div class="nav-section-label">ANALYST TOOLS</div>
       <nav class="nav-list">
+        <button class="nav-item" data-view="ai">
+          <span class="nav-icon">✦</span>
+          <span>AI Analyst Copilot</span>
+        </button>
         <button class="nav-item" data-view="powerquery">
           <span class="nav-icon">fx</span>
-          <span>Power Query (M) Studio</span>
+          <span>Full Power Query Studio</span>
         </button>
-        <button class="nav-item" data-view="reports">
-          <span class="nav-icon">▤</span>
-          <span>Reports &amp; Download</span>
+        <button class="nav-item" data-view="engineering">
+          <span class="nav-icon">⚡</span>
+          <span>Projects &amp; EnPI Savings</span>
         </button>
       </nav>
 
@@ -120,22 +120,38 @@
         </div>
       </header>
 
-      <!-- 4-Step Guided Stepper -->
+      <!-- 5-Step Connected Sustainability Analyst Pipeline -->
       <div class="stepper-bar no-print" id="stepper-bar">
-        <button class="step-pill active" data-goto="reconcile"><span>1</span> Upload &amp; Clean Data</button>
+        <button class="step-pill active" data-goto="reconcile"><span>1</span> Upload &amp; Clean <em class="step-meta" id="step-meta-1"></em></button>
         <span class="step-arrow">→</span>
-        <button class="step-pill" data-goto="ai"><span>2</span> AI Analysis &amp; Insights</button>
+        <button class="step-pill" data-goto="ghg"><span>2</span> Calculate GHG <em class="step-meta" id="step-meta-2"></em></button>
         <span class="step-arrow">→</span>
-        <button class="step-pill" data-goto="powerquery"><span>3</span> Get Power Query (M)</button>
+        <button class="step-pill" data-goto="pivot"><span>3</span> Pivot &amp; Power Query</button>
         <span class="step-arrow">→</span>
-        <button class="step-pill" data-goto="reports"><span>4</span> Download Excel &amp; PDF</button>
+        <button class="step-pill" data-goto="overview"><span>4</span> Findings &amp; Targets</button>
+        <span class="step-arrow">→</span>
+        <button class="step-pill" data-goto="reports"><span>5</span> Export Excel &amp; Word</button>
       </div>
 
       <!-- Views Container -->
       <main class="content">
-        <!-- VIEW 1: EXECUTIVE OVERVIEW -->
+        <!-- VIEW 1: FINDINGS, TRENDS & TARGETS (STEP 4 OF PIPELINE) -->
         <section class="view" id="view-overview">
           <div class="kpi-grid" id="overview-kpis"></div>
+
+          <div class="card">
+            <div class="card-header">
+              <div>
+                <h2>Analyst Findings &amp; Action Brief</h2>
+                <p class="card-sub">Key takeaways synthesized from your cleaned data, GHG calculations, and pivot inventory</p>
+              </div>
+              <div class="btn-row">
+                <button class="btn btn-outline" data-goto="ai">Ask AI Copilot →</button>
+                <button class="btn btn-outline" data-goto="engineering">Decarbonization Projects →</button>
+              </div>
+            </div>
+            <div class="ai-insights-grid" id="overview-findings-brief"></div>
+          </div>
 
           <div class="grid-2-1">
             <div class="card">
@@ -199,15 +215,23 @@
             <div class="ai-insights-grid" id="overview-impact-grid" style="margin-bottom:14px;"></div>
             <div class="table-scroll" id="overview-targets-table"></div>
           </div>
+
+          <div class="card pipeline-footer no-print">
+            <div>
+              <strong>Ready to continue on your own in Excel or share a report?</strong>
+              <span class="card-sub">Step 5 packages your cleaned ledger, live formulas, pivot-ready table, Power Query M scripts, and editable Word report.</span>
+            </div>
+            <button class="btn btn-emerald" data-goto="reports">Next: Step 5 — Export to Excel, Word &amp; PDF →</button>
+          </div>
         </section>
 
         <!-- VIEW 2: UPLOAD, MAP & RECONCILE (DEFAULT LANDING VIEW) -->
         <section class="view active" id="view-reconcile">
           <div class="card upload-hero">
             <div>
-              <div class="hero-eyebrow">STEP 1 OF 4 — START WITH YOUR CLIENT DATA</div>
-              <h2>Upload Any Messy Utility or Environmental CSV / Excel File</h2>
-              <p>Drop your client's utility bills, fuel logs, water, waste, or refrigerant spreadsheet below. GridMetric maps your columns, flags messy anomalies, runs EPA/eGRID &amp; ISO 50001 analysis, generates custom Excel Power Query (M) scripts for your exact headers, and exports a clean 8-sheet Excel workbook you can keep working in.</p>
+              <div class="hero-eyebrow">STEP 1 OF 5 — COLLECT, INSPECT &amp; CLEAN YOUR DATA</div>
+              <h2>Upload Any Utility or Environmental CSV, Excel, TSV, or JSON File</h2>
+              <p>Start the connected Sustainability Analyst Pipeline here: inspect raw columns, resolve messy anomalies (duplicates, unit mismatches, typos, missing months), then flow straight into deterministic GHG calculations, interactive Pivot + Power Query, Findings &amp; Targets, and editable Excel/Word downloads.</p>
             </div>
             <div class="btn-row">
               <button class="btn btn-emerald" id="btn-hero-upload">⬆ Upload CSV / Excel / TSV / JSON</button>
@@ -274,8 +298,8 @@
               </div>
               <div id="dq-summary-panel"></div>
               <div class="btn-row" style="margin-top:14px;">
-                <button class="btn btn-primary" data-goto="ai">Step 2: AI Analysis &amp; Insights →</button>
-                <button class="btn btn-outline" data-goto="powerquery">Step 3: Power Query (M) →</button>
+                <button class="btn btn-emerald" data-goto="ghg">Next: Step 2 — Calculate GHG &amp; KPIs →</button>
+                <button class="btn btn-outline" data-goto="pivot">Jump to Step 3: Pivot &amp; Power Query →</button>
               </div>
             </div>
           </div>
@@ -303,6 +327,14 @@
               <span class="pill" id="ledger-count-pill">0 rows</span>
             </div>
             <div class="table-scroll max-h-420" id="reconcile-ledger-table"></div>
+          </div>
+
+          <div class="card pipeline-footer no-print">
+            <div>
+              <strong>Step 1 Complete — Data Cleaned &amp; Reconciled</strong>
+              <span class="card-sub">Proceed to Step 2 to inspect Scope 1, Scope 2 (Location &amp; Market), and Scope 3 emission calculations.</span>
+            </div>
+            <button class="btn btn-emerald" data-goto="ghg">Next: Step 2 — Calculate GHG &amp; KPIs →</button>
           </div>
         </section>
 
@@ -414,6 +446,14 @@
             </div>
             <div class="table-scroll" id="ghg-detail-table"></div>
           </div>
+
+          <div class="card pipeline-footer no-print">
+            <div>
+              <strong>Step 2 Complete — Deterministic GHG &amp; KPIs Calculated</strong>
+              <span class="card-sub">Next, slice your calculated inventory in the interactive Pivot Table and inspect its live Power Query (M) pipeline.</span>
+            </div>
+            <button class="btn btn-emerald" data-goto="pivot">Next: Step 3 — Pivot Table &amp; Power Query →</button>
+          </div>
         </section>
 
         <!-- VIEW 3B: INTERACTIVE PIVOT TABLE & DATA EXPLORER -->
@@ -483,12 +523,23 @@
           <div class="card">
             <div class="card-header">
               <div>
-                <h2>Learn Power Query (M) — Live Formula for This Pivot</h2>
-                <p class="card-sub">See the exact Power Query M code that builds this pivot table so you can learn or paste it into Excel / Power BI</p>
+                <h2>Connected Power Query (M) — Live Formula for This Pivot</h2>
+                <p class="card-sub">Learn as you work: every change to Rows/Columns/Value above updates this exact Power Query M code for Excel &amp; Power BI</p>
               </div>
-              <button class="btn btn-outline" id="btn-copy-pivot-m">Copy M Formula</button>
+              <div class="btn-row">
+                <button class="btn btn-outline" id="btn-copy-pivot-m">Copy Pivot M</button>
+                <button class="btn btn-outline" data-goto="powerquery">Open Full 5-Query M Studio →</button>
+              </div>
             </div>
             <pre class="code-block"><code id="pivot-m-code"></code></pre>
+          </div>
+
+          <div class="card pipeline-footer no-print">
+            <div>
+              <strong>Step 3 Complete — Pivot &amp; Power Query Ready</strong>
+              <span class="card-sub">Next, review executive findings, monthly trends, impact metrics, and recommended SBTi/RE100 targets.</span>
+            </div>
+            <button class="btn btn-emerald" data-goto="overview">Next: Step 4 — Findings, Trends &amp; Targets →</button>
           </div>
         </section>
 
@@ -605,8 +656,19 @@
           </div>
         </section>
 
-        <!-- VIEW 6: REPORTS & AUDIT TRAIL -->
+        <!-- VIEW 6: EXPORT & CONTINUE IN EXCEL / WORD / PDF (STEP 5 OF PIPELINE) -->
         <section class="view" id="view-reports">
+          <div class="card upload-hero no-print">
+            <div>
+              <div class="hero-eyebrow">STEP 5 OF 5 — DOWNLOAD &amp; CONTINUE ON YOUR OWN</div>
+              <h2>Export Editable Excel Workbook, Word Report &amp; Power Query Pack</h2>
+              <p>Your Excel download (`.xlsx`) includes 10 connected sheets — Executive Summary, Cleaned Ledger, Data Quality Log, GHG Inventory, Facility Scorecard, Power Query (M) Scripts, Impact &amp; Targets (live formulas), and a Power BI / PivotTable-ready Fact Table — so you can keep modeling freely in Excel.</p>
+            </div>
+            <div class="btn-row">
+              <button class="btn btn-emerald" id="btn-hero-export-xlsx">⬇ Download Editable Excel (.xlsx)</button>
+            </div>
+          </div>
+
           <div class="card no-print">
             <div class="card-header">
               <div>
@@ -705,6 +767,6 @@
   <!-- Toast notification -->
   <div class="toast hidden no-print" id="toast"></div>
 
-  <script type="module" src="js/app.js?v=20261211d"></script>
+  <script type="module" src="js/app.js?v=20261211e"></script>
 </body>
 </html>

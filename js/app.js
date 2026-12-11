@@ -20,13 +20,13 @@ import { generateAutomatedInsights, askAIAnalyst } from './ai-analyst.js';
 
 const VIEW_TITLES = {
   reconcile: 'Step 1 — Upload & Clean Data',
-  ai: 'Step 2 — AI Analyst & Copilot',
-  overview: 'Executive Overview',
-  ghg: 'GHG Emissions Calculator',
-  pivot: 'Pivot Table & Data Explorer',
-  engineering: 'Engineering Analysis & Savings',
-  powerquery: 'Step 3 — Power Query (M) Studio',
-  reports: 'Step 4 — Reports & Download'
+  ghg: 'Step 2 — Calculate GHG & Environmental KPIs',
+  pivot: 'Step 3 — Pivot Table & Power Query',
+  overview: 'Step 4 — Findings, Trends & Targets',
+  reports: 'Step 5 — Export & Continue in Excel / Word',
+  ai: 'Analyst Tool — AI Sustainability Copilot',
+  powerquery: 'Analyst Tool — Full Power Query (M) Studio',
+  engineering: 'Analyst Tool — Projects & EnPI Savings'
 };
 
 const SAVED_WS_KEY = 'gm_saved_workspaces_v1';
@@ -307,10 +307,30 @@ function renderAll(forceRecompute = true) {
   const ctx = forceRecompute || !state._cachedCtx ? computeContext() : state._cachedCtx;
   state._cachedCtx = ctx;
 
-  // Update sidebar badge
+  // Update sidebar badge & connected top pipeline progress
   const badge = document.getElementById('nav-issue-badge');
   badge.textContent = ctx.dq.openCount;
   badge.className = 'nav-badge ' + (ctx.dq.openCount > 0 ? 'warn' : 'clean');
+
+  const hasData = (ctx.cleanedRows || []).length > 0;
+  const meta1 = document.getElementById('step-meta-1');
+  const meta2 = document.getElementById('step-meta-2');
+  if (meta1) {
+    meta1.textContent = hasData
+      ? (ctx.dq.openCount === 0 ? `(${ctx.cleanedRows.length.toLocaleString()} clean)` : `(${ctx.dq.openCount} open)`)
+      : '';
+  }
+  if (meta2) {
+    meta2.textContent = hasData ? `(${fmt(ctx.ghg.totalTco2e, 0)} tCO₂e)` : '';
+  }
+  document.querySelectorAll('#stepper-bar .step-pill').forEach(pill => {
+    const g = pill.dataset.goto;
+    const isDone = hasData && (
+      (g === 'reconcile' && ctx.dq.openCount === 0) ||
+      (g === 'ghg' && ctx.ghg.totalTco2e >= 0)
+    );
+    pill.classList.toggle('done', isDone);
+  });
 
   // Lazy-render ONLY the currently visible view for instant responsiveness on large datasets
   renderActiveView(ctx);
@@ -544,6 +564,43 @@ function renderOverview(ctx) {
   `;
 
   document.getElementById('overview-total-pill').textContent = `Total: ${fmt(ghg.totalTco2e, 1)} tCO₂e`;
+
+  // Synthesized Sustainability Analyst Findings Brief (connects Steps 1-3 directly into executive takeaways)
+  const briefEl = document.getElementById('overview-findings-brief');
+  if (briefEl) {
+    const hasRows = (ctx.cleanedRows || []).length > 0;
+    if (!hasRows) {
+      briefEl.innerHTML = `<div class="insight-card info" style="grid-column:1/-1;"><div class="insight-title">No uploaded data yet</div><p>Start at <strong>Step 1 — Upload &amp; Clean Data</strong> to upload a CSV, Excel, TSV, or JSON file. Your automated analyst findings will appear here immediately.</p></div>`;
+    } else {
+      const topCat = ghg.categories[0];
+      const topCatPct = ghg.totalTco2e > 0 && topCat ? (topCat.tco2e / ghg.totalTco2e * 100) : 0;
+      const topFac = [...(ghg.facilities || [])].sort((a, b) => b.totalTco2e - a.totalTco2e)[0];
+      const topFacPct = ghg.totalTco2e > 0 && topFac ? (topFac.totalTco2e / ghg.totalTco2e * 100) : 0;
+      const recPotential = ghg.scope2Location || 0;
+      briefEl.innerHTML = `
+        <div class="insight-card info">
+          <div class="insight-title">1. Primary Emission Driver</div>
+          <p><strong>${escapeHtml(topCat ? topCat.label : 'N/A')}</strong> (${escapeHtml(topCat ? topCat.scope : '')}) accounts for <strong>${fmt(topCatPct, 1)}%</strong> of your total footprint (${fmt(topCat ? topCat.tco2e : 0, 1)} tCO₂e).</p>
+        </div>
+        <div class="insight-card info">
+          <div class="insight-title">2. Highest-Impact Facility</div>
+          <p><strong>${escapeHtml(topFac ? topFac.facility : 'N/A')}</strong> drives <strong>${fmt(topFacPct, 1)}%</strong> of emissions (${fmt(topFac ? topFac.totalTco2e : 0, 1)} tCO₂e) and <strong>${fmtUsd(topFac ? topFac.costUsd : 0)}</strong> in utility spend.</p>
+        </div>
+        <div class="insight-card ${dq.openCount > 0 ? 'warn' : 'success'}">
+          <div class="insight-title">3. Data Quality &amp; Audit Readiness</div>
+          <p>${dq.openCount > 0
+            ? `<strong>${dq.openCount} open anomaly(s)</strong> remain in Step 1 (${dq.score}% audit score). Resolve them before final reporting.`
+            : `<strong>100% reconciled</strong> (${ctx.cleanedRows.length.toLocaleString()} records verified, ${dq.resolvedCount} fixes logged to Audit Trail).`}</p>
+        </div>
+        <div class="insight-card success">
+          <div class="insight-title">4. Highest-Leverage Next Move</div>
+          <p>${recPotential > 0
+            ? `Procuring 100% RECs / green power tariffs could abate up to <strong>${fmt(recPotential, 1)} tCO₂e</strong> of Market-Based Scope 2 emissions (model in Step 2).`
+            : `Focus on direct fuel efficiency and supplier engagement; export your 10-sheet Excel workbook in Step 5 to continue custom modeling.`}</p>
+        </div>
+      `;
+    }
+  }
 
   // Scope Donut Chart
   renderChart('chart-scope-donut', {
@@ -1707,6 +1764,7 @@ function wireEvents() {
 
   document.getElementById('quick-export-xlsx').addEventListener('click', runExcelExport);
   document.getElementById('btn-export-xlsx-reports').addEventListener('click', runExcelExport);
+  document.getElementById('btn-hero-export-xlsx')?.addEventListener('click', runExcelExport);
   document.getElementById('btn-export-word-reports').addEventListener('click', () => {
     const ctx = computeContext();
     exportWordDocument(ctx, state.activeFramework);
