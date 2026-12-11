@@ -1,0 +1,504 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>GridMetric — Industrial Sustainability, GHG &amp; Power Query Platform</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="styles.css" />
+  <!-- Chart.js for interactive analytics -->
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.4/dist/chart.umd.min.js"></script>
+  <!-- SheetJS for real .xlsx / .csv ingestion & multi-sheet Excel export -->
+  <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Left Navigation Sidebar -->
+    <aside class="sidebar no-print">
+      <div class="brand">
+        <div class="brand-mark">
+          <svg width="24" height="24" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+            <rect x="2" y="2" width="9" height="9" rx="2" fill="#10B981"/>
+            <rect x="13" y="2" width="9" height="9" rx="2" fill="#3B82F6"/>
+            <rect x="2" y="13" width="9" height="9" rx="2" fill="#3B82F6" fill-opacity="0.45"/>
+            <rect x="13" y="13" width="9" height="9" rx="2" fill="#10B981" fill-opacity="0.75"/>
+          </svg>
+        </div>
+        <div>
+          <div class="brand-name">grid<span>.metric</span></div>
+          <div class="brand-sub">Energy &amp; ESG Engineering</div>
+        </div>
+      </div>
+
+      <div class="nav-section-label">WORKSPACE</div>
+      <nav class="nav-list" id="main-nav">
+        <button class="nav-item active" data-view="overview">
+          <span class="nav-icon">◈</span>
+          <span>Executive Overview</span>
+        </button>
+        <button class="nav-item" data-view="reconcile">
+          <span class="nav-icon">⛁</span>
+          <span>Data &amp; Reconciliation</span>
+          <span class="nav-badge warn" id="nav-issue-badge">0</span>
+        </button>
+        <button class="nav-item" data-view="ghg">
+          <span class="nav-icon">◎</span>
+          <span>GHG Calculator</span>
+        </button>
+        <button class="nav-item" data-view="engineering">
+          <span class="nav-icon">⚡</span>
+          <span>Engineering &amp; Savings</span>
+        </button>
+      </nav>
+
+      <div class="nav-section-label">DELIVERABLES</div>
+      <nav class="nav-list">
+        <button class="nav-item" data-view="powerquery">
+          <span class="nav-icon">fx</span>
+          <span>Power Query (M) Studio</span>
+        </button>
+        <button class="nav-item" data-view="reports">
+          <span class="nav-icon">▤</span>
+          <span>Reports &amp; Audit Trail</span>
+        </button>
+      </nav>
+
+      <div class="sidebar-footer">
+        <div class="sidebar-meta-card">
+          <div class="meta-label">Emission Factors</div>
+          <div class="meta-val">EPA GHG Hub 2024 &amp; eGRID2022</div>
+          <div class="meta-sub">IPCC AR6 GWP • Audit-Ready</div>
+        </div>
+      </div>
+    </aside>
+
+    <!-- Main Content Area -->
+    <div class="main-area">
+      <!-- Top Bar -->
+      <header class="topbar no-print">
+        <div class="topbar-left">
+          <h1 id="view-title">Executive Overview</h1>
+          <span class="org-pill" id="org-pill">Piedmont BioMaterials &amp; Ingredients</span>
+        </div>
+        <div class="topbar-controls">
+          <label class="control-group">
+            <span>Dataset</span>
+            <select id="dataset-select">
+              <option value="manufacturing">Piedmont BioMaterials (Manufacturing)</option>
+              <option value="healthcare">Mid-Atlantic Healthcare (Clinical)</option>
+            </select>
+          </label>
+          <label class="control-group">
+            <span>Facility</span>
+            <select id="facility-filter">
+              <option value="ALL">All Facilities</option>
+            </select>
+          </label>
+          <label class="control-group">
+            <span>Year</span>
+            <select id="year-filter">
+              <option value="ALL">All Years (2025–2026)</option>
+              <option value="2026" selected>2026 (Reporting Year)</option>
+              <option value="2025">2025 (Base Year)</option>
+            </select>
+          </label>
+          <button class="btn btn-primary" id="quick-export-xlsx" title="Download 8-sheet Excel workbook with Power Query M code">
+            Export .xlsx
+          </button>
+        </div>
+      </header>
+
+      <!-- Views Container -->
+      <main class="content">
+        <!-- VIEW 1: EXECUTIVE OVERVIEW -->
+        <section class="view active" id="view-overview">
+          <div class="kpi-grid" id="overview-kpis"></div>
+
+          <div class="grid-2-1">
+            <div class="card">
+              <div class="card-header">
+                <div>
+                  <h2>Scope Breakdown</h2>
+                  <p class="card-sub">Location-based GHG inventory (tCO2e) by GHG Protocol scope</p>
+                </div>
+                <span class="pill pill-emerald" id="overview-total-pill">—</span>
+              </div>
+              <div class="scope-layout">
+                <div class="chart-wrap donut-wrap">
+                  <canvas id="chart-scope-donut"></canvas>
+                </div>
+                <div class="scope-table-wrap" id="overview-scope-table"></div>
+              </div>
+            </div>
+
+            <div class="card">
+              <div class="card-header">
+                <div>
+                  <h2>Top Category Contributors</h2>
+                  <p class="card-sub">Ranked by tCO2e impact</p>
+                </div>
+              </div>
+              <div id="overview-category-list" class="category-list"></div>
+            </div>
+          </div>
+
+          <div class="grid-2">
+            <div class="card">
+              <div class="card-header">
+                <div>
+                  <h2>Monthly Emissions &amp; Utility Spend</h2>
+                  <p class="card-sub">Total tCO2e (bars) vs. utility cost USD (line)</p>
+                </div>
+              </div>
+              <div class="chart-wrap">
+                <canvas id="chart-monthly-trend"></canvas>
+              </div>
+            </div>
+
+            <div class="card">
+              <div class="card-header">
+                <div>
+                  <h2>Facility Performance Scorecard</h2>
+                  <p class="card-sub">Energy, carbon intensity &amp; utility spend by site</p>
+                </div>
+              </div>
+              <div class="table-scroll" id="overview-facility-table"></div>
+            </div>
+          </div>
+        </section>
+
+        <!-- VIEW 2: DATA INGESTION & RECONCILIATION -->
+        <section class="view" id="view-reconcile">
+          <div class="grid-2-1">
+            <div class="card">
+              <div class="card-header">
+                <div>
+                  <h2>Ingest Client Utility &amp; Environmental Files</h2>
+                  <p class="card-sub">Drop CSV or Excel (.xlsx) utility bills, fuel logs, refrigerant tickets, water, or waste manifests</p>
+                </div>
+                <button class="btn btn-outline" id="btn-download-sample-csv">Download Sample Messy CSV</button>
+              </div>
+              <div class="dropzone" id="file-dropzone">
+                <input type="file" id="file-input" accept=".csv,.xlsx,.xls" multiple hidden />
+                <div class="dropzone-icon">⬆</div>
+                <div class="dropzone-title">Drag &amp; drop CSV or Excel files here, or <button type="button" class="link-btn" id="btn-browse-files">browse files</button></div>
+                <div class="dropzone-hint">Supports electricity, natural gas, propane, diesel, water/sewer, refrigerants (R-410A/R-134a), waste, and production logs. Auto-detects duplicates, unit mismatches, billing gaps, and outliers.</div>
+              </div>
+              <div class="ingested-files" id="ingested-files-list"></div>
+            </div>
+
+            <div class="card">
+              <div class="card-header">
+                <div>
+                  <h2>Data Quality &amp; Assurance Score</h2>
+                  <p class="card-sub">Automated pre-audit validation</p>
+                </div>
+              </div>
+              <div id="dq-summary-panel"></div>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="card-header">
+              <div>
+                <h2>Reconciliation Queue</h2>
+                <p class="card-sub">Review messy-data anomalies and apply documented engineering resolutions (logged to Audit Trail)</p>
+              </div>
+              <div class="btn-row">
+                <button class="btn btn-emerald" id="btn-fix-all-issues">Auto-Resolve All Issues</button>
+                <button class="btn btn-outline" id="btn-reset-reconcile">Reset to Raw Data</button>
+              </div>
+            </div>
+            <div class="table-scroll" id="reconcile-issues-table"></div>
+          </div>
+
+          <div class="card">
+            <div class="card-header">
+              <div>
+                <h2>Reconciled Utility &amp; Activity Ledger</h2>
+                <p class="card-sub">Canonicalized units, verified periods, and source file traceability</p>
+              </div>
+              <span class="pill" id="ledger-count-pill">0 rows</span>
+            </div>
+            <div class="table-scroll max-h-420" id="reconcile-ledger-table"></div>
+          </div>
+        </section>
+
+        <!-- VIEW 3: GHG CALCULATOR -->
+        <section class="view" id="view-ghg">
+          <div class="card controls-bar">
+            <div class="control-inline">
+              <label>
+                <span>Electricity Accounting Method</span>
+                <select id="ghg-method-select">
+                  <option value="location">Location-Based (EPA eGRID Subregion)</option>
+                  <option value="market">Market-Based (RECs / Green Power Tariff)</option>
+                </select>
+              </label>
+              <label>
+                <span>EPA eGRID Subregion</span>
+                <select id="egrid-select"></select>
+              </label>
+              <label class="slider-label">
+                <span>Renewable Electricity / RECs: <strong id="rec-pct-label">0%</strong></span>
+                <input type="range" id="rec-pct-slider" min="0" max="100" step="5" value="0" />
+              </label>
+            </div>
+          </div>
+
+          <div class="kpi-grid" id="ghg-kpis"></div>
+
+          <div class="grid-2">
+            <div class="card">
+              <div class="card-header">
+                <div>
+                  <h2>Emissions by Facility &amp; Scope</h2>
+                  <p class="card-sub">Stacked tCO2e across Scope 1, Scope 2, and Scope 3</p>
+                </div>
+              </div>
+              <div class="chart-wrap">
+                <canvas id="chart-facility-scope"></canvas>
+              </div>
+            </div>
+
+            <div class="card">
+              <div class="card-header">
+                <div>
+                  <h2>Location-Based vs. Market-Based Comparison</h2>
+                  <p class="card-sub">GHG Protocol dual-reporting impact of REC procurement</p>
+                </div>
+              </div>
+              <div class="chart-wrap">
+                <canvas id="chart-dual-reporting"></canvas>
+              </div>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="card-header">
+              <div>
+                <h2>Detailed GHG Inventory &amp; Emission Factor Ledger</h2>
+                <p class="card-sub">Every calculation traceable to EPA GHG Hub 2024, eGRID2022, and IPCC AR6</p>
+              </div>
+            </div>
+            <div class="table-scroll" id="ghg-detail-table"></div>
+          </div>
+        </section>
+
+        <!-- VIEW 4: ENGINEERING ANALYSIS & SAVINGS -->
+        <section class="view" id="view-engineering">
+          <div class="kpi-grid" id="eng-kpis"></div>
+
+          <div class="grid-2">
+            <div class="card">
+              <div class="card-header">
+                <div>
+                  <h2>ISO 50001 Energy Baseline &amp; EnPI Regression</h2>
+                  <p class="card-sub">Monthly Electricity (kWh) vs. Production Output — OLS linear model</p>
+                </div>
+                <span class="pill pill-blue" id="regression-r2-pill">R² = —</span>
+              </div>
+              <div class="chart-wrap">
+                <canvas id="chart-regression"></canvas>
+              </div>
+              <div class="formula-banner" id="regression-equation"></div>
+            </div>
+
+            <div class="card">
+              <div class="card-header">
+                <div>
+                  <h2>CUSUM Energy Performance Drift</h2>
+                  <p class="card-sub">Cumulative sum of (Actual − Expected Baseline kWh); upward slope signals efficiency loss</p>
+                </div>
+              </div>
+              <div class="chart-wrap">
+                <canvas id="chart-cusum"></canvas>
+              </div>
+              <div class="formula-banner" id="cusum-insight"></div>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="card-header">
+              <div>
+                <h2>15-Minute Interval Demand &amp; Baseload Profile</h2>
+                <p class="card-sub">7-day representative meter profile (672 intervals) identifying coincident peak demand &amp; off-hours baseload waste</p>
+              </div>
+              <div class="btn-row" id="interval-badges"></div>
+            </div>
+            <div class="chart-wrap tall">
+              <canvas id="chart-interval"></canvas>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="card-header">
+              <div>
+                <h2>Engineering Savings &amp; Decarbonization Projects (ECMs)</h2>
+                <p class="card-sub">Financial &amp; carbon justification (8% discount rate, 10-year NPV, Simple Payback, Abatement Cost)</p>
+              </div>
+              <button class="btn btn-primary" id="btn-open-project-modal">+ Add Engineering Project</button>
+            </div>
+            <div class="table-scroll" id="ecm-projects-table"></div>
+          </div>
+        </section>
+
+        <!-- VIEW 5: POWER QUERY (M) STUDIO -->
+        <section class="view" id="view-powerquery">
+          <div class="card pq-hero">
+            <div>
+              <h2>Excel Power Query (M) Connector &amp; Learning Studio</h2>
+              <p>These production-ready M scripts mirror the exact data pipeline running in GridMetric for your active dataset. Paste them into <strong>Excel → Data → Get Data → Launch Power Query Editor → Advanced Editor</strong> to automate client onboarding and monthly utility reconciliation without writing manual VLOOKUPs.</p>
+            </div>
+            <div class="btn-row">
+              <button class="btn btn-emerald" id="btn-download-all-pq">Download All 5 Queries (.pq)</button>
+            </div>
+          </div>
+
+          <div class="pq-layout">
+            <div class="card pq-sidebar-card">
+              <h3>Pipeline Queries (1 → 5)</h3>
+              <div id="pq-query-list" class="pq-list"></div>
+              <div class="pq-excel-guide">
+                <h4>How to Run in Excel</h4>
+                <ol>
+                  <li>Open Excel → <strong>Data</strong> tab → <strong>Get Data</strong> → <strong>From Other Sources</strong> → <strong>Blank Query</strong>.</li>
+                  <li>Click <strong>Advanced Editor</strong> on the Home ribbon.</li>
+                  <li>Paste the M script on the right and update the folder path (Query 01).</li>
+                  <li>Click <strong>Close &amp; Load To…</strong> → <strong>Only Create Connection</strong> for staging queries (01–03), and <strong>Table / PivotTable</strong> for Queries 04–05.</li>
+                </ol>
+              </div>
+            </div>
+
+            <div class="pq-main-col">
+              <div class="card">
+                <div class="card-header">
+                  <div>
+                    <h2 id="pq-active-title">01_Ingest_And_Combine_Folder.pq</h2>
+                    <p class="card-sub" id="pq-active-desc"></p>
+                  </div>
+                  <div class="btn-row">
+                    <button class="btn btn-outline" id="btn-copy-pq">Copy M Code</button>
+                    <button class="btn btn-primary" id="btn-download-pq">Download .pq</button>
+                  </div>
+                </div>
+                <pre class="code-block"><code id="pq-code-viewer"></code></pre>
+              </div>
+
+              <div class="card">
+                <div class="card-header">
+                  <div>
+                    <h2>Step-by-Step Power Query Explainer</h2>
+                    <p class="card-sub">Every M transformation translated into plain English &amp; Excel ribbon actions</p>
+                  </div>
+                </div>
+                <div class="table-scroll" id="pq-steps-table"></div>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- VIEW 6: REPORTS & AUDIT TRAIL -->
+        <section class="view" id="view-reports">
+          <div class="card no-print">
+            <div class="card-header">
+              <div>
+                <h2>Multi-Framework Sustainability Report Generator</h2>
+                <p class="card-sub">Switch reporting standards dynamically and export audit-ready deliverables</p>
+              </div>
+              <div class="btn-row">
+                <button class="btn btn-primary" id="btn-print-pdf">Export / Print PDF</button>
+                <button class="btn btn-emerald" id="btn-export-xlsx-reports">Export 8-Sheet Excel (.xlsx)</button>
+                <button class="btn btn-outline" id="btn-export-audit-json">Export Audit JSON</button>
+              </div>
+            </div>
+            <div class="framework-tabs" id="framework-tabs">
+              <button class="tab-btn active" data-framework="ghg_protocol">GHG Protocol Corporate Inventory</button>
+              <button class="tab-btn" data-framework="iso_50001">ISO 50001 Energy Management (EnPI)</button>
+              <button class="tab-btn" data-framework="iso_14001">ISO 14001 Environmental Performance</button>
+              <button class="tab-btn" data-framework="executive_savings">Executive Cost &amp; Carbon Savings Case</button>
+            </div>
+          </div>
+
+          <article class="card report-paper" id="report-preview-container"></article>
+
+          <div class="card no-print">
+            <div class="card-header">
+              <div>
+                <h2>Immutable Audit Trail ("Keep the Receipts")</h2>
+                <p class="card-sub">Timestamped record of every data ingestion, reconciliation decision, emission factor set, and calculation</p>
+              </div>
+              <span class="pill" id="audit-count-pill">0 events</span>
+            </div>
+            <div class="table-scroll max-h-420" id="audit-trail-table"></div>
+          </div>
+        </section>
+      </main>
+    </div>
+  </div>
+
+  <!-- Add Engineering Project Modal -->
+  <div class="modal-backdrop hidden no-print" id="project-modal">
+    <div class="modal">
+      <div class="modal-header">
+        <h3>Add Engineering Savings Project (ECM)</h3>
+        <button class="icon-close" id="btn-close-project-modal" aria-label="Close">&times;</button>
+      </div>
+      <form id="project-form" class="modal-body">
+        <div class="form-grid">
+          <label class="span-2">
+            <span>Project Title</span>
+            <input type="text" name="title" required placeholder="e.g. Air Compressor Heat Recovery to Boiler Makeup Water" />
+          </label>
+          <label>
+            <span>Facility</span>
+            <select name="facility" id="modal-facility-select"></select>
+          </label>
+          <label>
+            <span>Utility System</span>
+            <select name="system">
+              <option>Compressed Air</option>
+              <option>Steam / Boiler</option>
+              <option>Chilled Water / HVAC</option>
+              <option>Electrical / Metering</option>
+              <option>Refrigeration</option>
+              <option>Process Heat / Lighting</option>
+            </select>
+          </label>
+          <label>
+            <span>Estimated CapEx (USD)</span>
+            <input type="number" name="capex" required min="0" step="500" value="35000" />
+          </label>
+          <label>
+            <span>Annual Electricity Saved (kWh/yr)</span>
+            <input type="number" name="annualKwhSaved" min="0" step="1000" value="150000" />
+          </label>
+          <label>
+            <span>Annual Natural Gas Saved (therms/yr)</span>
+            <input type="number" name="annualThermsSaved" min="0" step="100" value="0" />
+          </label>
+          <label>
+            <span>Peak Demand Reduced (kW/mo)</span>
+            <input type="number" name="annualPeakKwReduced" min="0" step="5" value="20" />
+          </label>
+          <label class="span-2">
+            <span>Engineering Basis &amp; Field Notes</span>
+            <textarea name="notes" rows="2" placeholder="Document measurement basis, site walkdown findings, or vendor quote assumptions..."></textarea>
+          </label>
+        </div>
+        <div class="modal-footer">
+          <button type="button" class="btn btn-outline" id="btn-cancel-project-modal">Cancel</button>
+          <button type="submit" class="btn btn-primary">Add to Portfolio</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Toast notification -->
+  <div class="toast hidden no-print" id="toast"></div>
+
+  <script type="module" src="js/app.js"></script>
+</body>
+</html>
