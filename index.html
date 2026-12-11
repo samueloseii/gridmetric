@@ -7,7 +7,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="styles.css?v=20261211b" />
+  <link rel="stylesheet" href="styles.css?v=20261211c" />
   <!-- Chart.js for interactive analytics -->
   <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.4/dist/chart.umd.min.js"></script>
   <!-- SheetJS for real .xlsx / .csv ingestion & multi-sheet Excel export -->
@@ -51,6 +51,10 @@
           <span class="nav-icon">◎</span>
           <span>GHG Calculator</span>
         </button>
+        <button class="nav-item" data-view="pivot">
+          <span class="nav-icon">⊞</span>
+          <span>Pivot Table &amp; Explorer</span>
+        </button>
         <button class="nav-item" data-view="engineering">
           <span class="nav-icon">⚡</span>
           <span>Engineering &amp; Savings</span>
@@ -88,13 +92,14 @@
         </div>
         <div class="topbar-controls">
           <label class="control-group">
-            <span>Dataset</span>
+            <span>Workspace</span>
             <select id="dataset-select">
               <option value="blank" selected>— Fresh Workspace (Start From Scratch) —</option>
-              <option value="manufacturing">Sample: Piedmont BioMaterials (Manufacturing)</option>
-              <option value="healthcare">Sample: Mid-Atlantic Healthcare (Clinical)</option>
             </select>
           </label>
+          <button class="btn btn-outline" id="btn-save-workspace" title="Save your current uploaded dataset in this browser so you can reopen it anytime">
+            Save Workspace
+          </button>
           <label class="control-group">
             <span>Facility</span>
             <select id="facility-filter">
@@ -205,8 +210,7 @@
               <p>Drop your client's utility bills, fuel logs, water, waste, or refrigerant spreadsheet below. GridMetric maps your columns, flags messy anomalies, runs EPA/eGRID &amp; ISO 50001 analysis, generates custom Excel Power Query (M) scripts for your exact headers, and exports a clean 8-sheet Excel workbook you can keep working in.</p>
             </div>
             <div class="btn-row">
-              <button class="btn btn-emerald" id="btn-hero-upload">⬆ Upload CSV / Excel File</button>
-              <button class="btn btn-outline-light" id="btn-download-sample-csv">Download Sample Messy CSV</button>
+              <button class="btn btn-emerald" id="btn-hero-upload">⬆ Upload CSV / Excel / TSV / JSON</button>
             </div>
           </div>
 
@@ -409,6 +413,82 @@
               </div>
             </div>
             <div class="table-scroll" id="ghg-detail-table"></div>
+          </div>
+        </section>
+
+        <!-- VIEW 3B: INTERACTIVE PIVOT TABLE & DATA EXPLORER -->
+        <section class="view" id="view-pivot">
+          <div class="card controls-bar">
+            <div class="control-inline" style="flex-wrap:wrap;gap:14px;width:100%;justify-content:space-between;">
+              <div class="control-inline" style="flex-wrap:wrap;gap:12px;">
+                <label>
+                  <span>Rows</span>
+                  <select id="pivot-row-field">
+                    <option value="facility" selected>Facility / Site</option>
+                    <option value="period">Month (YYYY-MM)</option>
+                    <option value="year">Year</option>
+                    <option value="scope">GHG Scope</option>
+                    <option value="utility_type">Utility / Fuel Stream</option>
+                    <option value="egrid_subregion">eGRID Subregion</option>
+                    <option value="source_file">Source File</option>
+                  </select>
+                </label>
+                <label>
+                  <span>Columns</span>
+                  <select id="pivot-col-field">
+                    <option value="scope" selected>GHG Scope</option>
+                    <option value="none">None (Summary List)</option>
+                    <option value="utility_type">Utility / Fuel Stream</option>
+                    <option value="year">Year</option>
+                    <option value="facility">Facility / Site</option>
+                  </select>
+                </label>
+                <label>
+                  <span>Value</span>
+                  <select id="pivot-val-field">
+                    <option value="tco2e" selected>Emissions (tCO₂e)</option>
+                    <option value="cost_usd">Cost (USD $)</option>
+                    <option value="mmbtu">Energy (MMBtu)</option>
+                    <option value="quantity">Raw Quantity</option>
+                  </select>
+                </label>
+                <label>
+                  <span>Summarize By</span>
+                  <select id="pivot-agg-field">
+                    <option value="sum" selected>Sum</option>
+                    <option value="avg">Average</option>
+                    <option value="count">Row Count</option>
+                    <option value="max">Maximum</option>
+                  </select>
+                </label>
+              </div>
+              <div class="btn-row">
+                <button class="btn btn-outline" id="btn-export-pivot-csv">Download Pivot (.csv)</button>
+                <button class="btn btn-emerald" id="btn-export-pivot-xlsx">Download Pivot (.xlsx)</button>
+              </div>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="card-header">
+              <div>
+                <h2 id="pivot-title">Interactive Pivot Table</h2>
+                <p class="card-sub">Slice and summarize your real uploaded data right here — no Excel pivot setup needed</p>
+              </div>
+              <span class="pill pill-emerald" id="pivot-grand-total-pill">Grand Total: —</span>
+            </div>
+            <div class="table-scroll" id="pivot-table-container"></div>
+          </div>
+
+          <div class="card">
+            <div class="card-header">
+              <div>
+                <h2>Learn Power Query (M) — Live Formula for This Pivot</h2>
+                <p class="card-sub">See the exact Power Query M code that builds this pivot table so you can learn or paste it into Excel / Power BI</p>
+              </div>
+              <button class="btn btn-outline" id="btn-copy-pivot-m">Copy M Formula</button>
+            </div>
+            <pre class="code-block"><code id="pivot-m-code"></code></pre>
           </div>
         </section>
 
@@ -625,6 +705,6 @@
   <!-- Toast notification -->
   <div class="toast hidden no-print" id="toast"></div>
 
-  <script type="module" src="js/app.js?v=20261211b"></script>
+  <script type="module" src="js/app.js?v=20261211c"></script>
 </body>
 </html>

@@ -62,8 +62,11 @@ export function calculateGHGInventory(rows, productionRows, options = {}) {
     let factorSource = ef.source;
 
     if (uType === 'electricity') {
-      appliedFactor = egridInfo.kgCO2ePerKWh;
-      factorSource = `EPA eGRID2022 (${egridInfo.code})`;
+      const rowEgrid = (row.egrid_subregion && EGRID_SUBREGIONS[row.egrid_subregion])
+        ? EGRID_SUBREGIONS[row.egrid_subregion]
+        : egridInfo;
+      appliedFactor = rowEgrid.kgCO2ePerKWh;
+      factorSource = `EPA eGRID2023 Rev. 2 (${rowEgrid.code})`;
       tco2eLoc = (qty * appliedFactor) / 1000;
       tco2eMkt = tco2eLoc * (1 - recPct / 100);
       totalElecKwh += qty;

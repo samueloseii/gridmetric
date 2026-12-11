@@ -23,10 +23,31 @@ const VIEW_TITLES = {
   ai: 'Step 2 — AI Analyst & Copilot',
   overview: 'Executive Overview',
   ghg: 'GHG Emissions Calculator',
+  pivot: 'Pivot Table & Data Explorer',
   engineering: 'Engineering Analysis & Savings',
   powerquery: 'Step 3 — Power Query (M) Studio',
   reports: 'Step 4 — Reports & Download'
 };
+
+const SAVED_WS_KEY = 'gm_saved_workspaces_v1';
+function getSavedWorkspaces() {
+  try { return JSON.parse(localStorage.getItem(SAVED_WS_KEY) || '{}'); } catch { return {}; }
+}
+function refreshWorkspaceDropdown(activeValue = null) {
+  const dsSel = document.getElementById('dataset-select');
+  if (!dsSel) return;
+  const saved = getSavedWorkspaces();
+  const prev = activeValue ?? dsSel.value;
+  let html = '<option value="blank">— Fresh Workspace (Start From Scratch) —</option>';
+  if (state.datasetKey === 'custom_upload' && state.dataset?.orgName) {
+    html += `<option value="custom_upload">Current Upload: ${escapeHtml(state.dataset.orgName)}</option>`;
+  }
+  Object.entries(saved).forEach(([id, ws]) => {
+    html += `<option value="saved:${escapeHtml(id)}">Saved: ${escapeHtml(ws.orgName)} (${ws.rawRows?.length || 0} rows)</option>`;
+  });
+  dsSel.innerHTML = html;
+  if ([...dsSel.options].some(o => o.value === prev)) dsSel.value = prev;
+}
 
 const datasets = getSampleDatasets();
 
@@ -101,10 +122,7 @@ function loadBlankWorkspace() {
     createAuditEntry('Fresh Workspace Initialized', 'System', 'Started clean workspace with 0 pre-loaded records. Ready for client data upload.', 'System')
   ];
 
-  const dsSel = document.getElementById('dataset-select');
-  const customOpt = dsSel?.querySelector('option[value="custom_upload"]');
-  if (customOpt) customOpt.remove();
-  if (dsSel) dsSel.value = 'blank';
+  refreshWorkspaceDropdown('blank');
 
   document.getElementById('org-pill').textContent = state.dataset.orgName;
   const facSel = document.getElementById('facility-filter');
@@ -129,6 +147,41 @@ function loadBlankWorkspace() {
 function loadDataset(key) {
   if (key === 'blank') {
     loadBlankWorkspace();
+    return;
+  }
+  if (String(key).startsWith('saved:')) {
+    const id = key.slice(6);
+    const saved = getSavedWorkspaces()[id];
+    if (!saved) return;
+    state.datasetKey = key;
+    state.dataset = saved.dataset;
+    state.rawRows = (saved.rawRows || []).map(r => ({ ...r }));
+    state.issues = (saved.issues || []).map(i => ({ ...i }));
+    state.projects = (saved.projects || []).map(p => ({ ...p }));
+    state.columnMapping = saved.columnMapping || null;
+    state.egridOverride = saved.egridOverride || 'USAVG';
+    state.facilityFilter = 'ALL';
+    state.yearFilter = 'ALL';
+    state.chatHistory = [];
+    state.auditLog = [
+      createAuditEntry('Saved Workspace Loaded', 'System', `Reopened saved workspace "${saved.orgName}" (${state.rawRows.length} rows).`, 'User')
+    ];
+    const uploadedYears = [...new Set(state.rawRows.map(r => String(r.period || '').slice(0, 4)).filter(y => /^\d{4}$/.test(y)))].sort();
+    const yrSel = document.getElementById('year-filter');
+    if (yrSel) {
+      yrSel.innerHTML = `<option value="ALL" selected>All Years (${uploadedYears.join('–') || 'All'})</option>` +
+        uploadedYears.map(y => `<option value="${y}">${y}</option>`).join('');
+      yrSel.value = 'ALL';
+    }
+    const facs = state.dataset.facilities || [];
+    const facSel = document.getElementById('facility-filter');
+    facSel.innerHTML = `<option value="ALL">All Facilities (${facs.length})</option>` +
+      facs.map(f => `<option value="${escapeHtml(f)}">${escapeHtml(f)}</option>`).join('');
+    facSel.value = 'ALL';
+    document.getElementById('org-pill').textContent = saved.orgName;
+    refreshWorkspaceDropdown(key);
+    renderAll();
+    showToast(`Loaded saved workspace: ${saved.orgName}`);
     return;
   }
   const src = datasets[key];
@@ -248,9 +301,152 @@ function renderAll() {
   renderReconcile(ctx);
   renderAIView(ctx);
   renderGHGView(ctx);
+  renderPivotView(ctx);
   renderEngineering(ctx);
   renderPowerQuery(ctx);
   renderReports(ctx);
+}
+
+function buildPivotData(ctx) {
+  const rowField = document.getElementById('pivot-row-field')?.value || 'facility';
+  const colField = document.getElementById('pivot-col-field')?.value || 'scope';
+  const valField = document.getElementById('pivot-val-field')?.value || 'tco2e';
+  const aggField = document.getElementById('pivot-agg-field')?.value || 'sum';
+
+  const egridFactor = (EGRID_SUBREGIONS[state.egridOverride] || EGRID_SUBREGIONS.USAVG).kgCO2ePerKWh;
+  const rows = (ctx.cleanedRows || []).filter(r => {
+    if (state.facilityFilter !== 'ALL' && r.facility !== state.facilityFilter) return false;
+    if (state.yearFilter !== 'ALL' && !String(r.period || '').startsWith(state.yearFilter)) return false;
+    return true;
+  }).map(r => {
+    const ef = EMISSION_FACTORS[r.utility_type];
+    const rowEgrid = (r.egrid_subregion && EGRID_SUBREGIONS[r.egrid_subregion]) ? EGRID_SUBREGIONS[r.egrid_subregion].kgCO2ePerKWh : egridFactor;
+    const qty = Number(r.quantity || 0);
+    const tco2e = r.utility_type === 'electricity'
+      ? (qty * rowEgrid) / 1000
+      : (ef ? (qty * ef.kgCO2ePerUnit) / 1000 : 0);
+    const mmbtu = ef ? qty * (ef.mmbtuPerUnit || 0) : 0;
+    return {
+      facility: r.facility || 'Main Site',
+      period: r.period || 'Unknown',
+      year: String(r.period || '').slice(0, 4) || 'Unknown',
+      utility_type: ef ? ef.label : (r.utility_type || 'Other'),
+      scope: ef ? ef.scope : 'Scope 3',
+      egrid_subregion: r.egrid_subregion || state.egridOverride || 'USAVG',
+      source_file: r.source_file || 'Uploaded',
+      tco2e,
+      cost_usd: Number(r.cost_usd || 0),
+      mmbtu,
+      quantity: qty
+    };
+  });
+
+  const rowKeys = [...new Set(rows.map(r => r[rowField]))].sort();
+  const colKeys = colField === 'none' ? ['Total'] : [...new Set(rows.map(r => r[colField]))].sort();
+
+  const buckets = {};
+  rowKeys.forEach(rk => {
+    buckets[rk] = {};
+    colKeys.forEach(ck => { buckets[rk][ck] = []; });
+  });
+
+  rows.forEach(r => {
+    const rk = r[rowField];
+    const ck = colField === 'none' ? 'Total' : r[colField];
+    buckets[rk][ck].push(r[valField]);
+  });
+
+  const agg = arr => {
+    if (!arr.length) return 0;
+    if (aggField === 'count') return arr.length;
+    if (aggField === 'sum') return arr.reduce((a, b) => a + b, 0);
+    if (aggField === 'avg') return arr.reduce((a, b) => a + b, 0) / arr.length;
+    if (aggField === 'max') return Math.max(...arr);
+    return 0;
+  };
+
+  const matrix = rowKeys.map(rk => {
+    const allRowVals = [];
+    const cells = {};
+    colKeys.forEach(ck => {
+      cells[ck] = agg(buckets[rk][ck]);
+      allRowVals.push(...buckets[rk][ck]);
+    });
+    return { rowKey: rk, cells, rowTotal: agg(allRowVals) };
+  });
+
+  const colTotals = {};
+  const grandVals = [];
+  colKeys.forEach(ck => {
+    const colVals = [];
+    rowKeys.forEach(rk => { colVals.push(...buckets[rk][ck]); grandVals.push(...buckets[rk][ck]); });
+    colTotals[ck] = agg(colVals);
+  });
+  const grandTotal = agg(grandVals);
+
+  return { rowField, colField, valField, aggField, rowKeys, colKeys, matrix, colTotals, grandTotal, rowCount: rows.length };
+}
+
+function renderPivotView(ctx) {
+  const container = document.getElementById('pivot-table-container');
+  if (!container) return;
+
+  const p = buildPivotData(ctx);
+  const fmtVal = v => {
+    if (p.aggField === 'count') return fmtInt(v);
+    if (p.valField === 'cost_usd') return fmtUsd(v);
+    if (p.valField === 'tco2e') return fmt(v, 2);
+    return fmt(v, 1);
+  };
+
+  const pill = document.getElementById('pivot-grand-total-pill');
+  if (pill) pill.textContent = p.rowCount ? `Grand Total: ${fmtVal(p.grandTotal)} (${p.rowCount} records)` : 'No data uploaded yet';
+
+  if (!p.rowCount) {
+    container.innerHTML = `<div style="padding:28px;text-align:center;color:#64748b;">Upload a CSV, Excel, TSV, or JSON file in <strong>Step 1 — Upload &amp; Clean Data</strong> to build instant interactive pivot tables here.</div>`;
+  } else {
+    container.innerHTML = `
+      <table>
+        <thead>
+          <tr>
+            <th>${escapeHtml(p.rowField.replace(/_/g, ' ').toUpperCase())}</th>
+            ${p.colKeys.map(ck => `<th class="num">${escapeHtml(ck)}</th>`).join('')}
+            ${p.colField !== 'none' ? '<th class="num">Row Total</th>' : ''}
+          </tr>
+        </thead>
+        <tbody>
+          ${p.matrix.map(row => `
+            <tr>
+              <td><strong>${escapeHtml(row.rowKey)}</strong></td>
+              ${p.colKeys.map(ck => `<td class="num">${fmtVal(row.cells[ck])}</td>`).join('')}
+              ${p.colField !== 'none' ? `<td class="num"><strong>${fmtVal(row.rowTotal)}</strong></td>` : ''}
+            </tr>
+          `).join('')}
+        </tbody>
+        <tfoot>
+          <tr style="background:#f8fafc;font-weight:700;">
+            <td>Grand Total</td>
+            ${p.colKeys.map(ck => `<td class="num">${fmtVal(p.colTotals[ck])}</td>`).join('')}
+            ${p.colField !== 'none' ? `<td class="num">${fmtVal(p.grandTotal)}</td>` : ''}
+          </tr>
+        </tfoot>
+      </table>
+    `;
+  }
+
+  // Live Power Query M formula for this exact Pivot Table
+  const mCodeEl = document.getElementById('pivot-m-code');
+  if (mCodeEl) {
+    const pqAgg = { sum: 'List.Sum', avg: 'List.Average', count: 'List.Count', max: 'List.Max' }[p.aggField] || 'List.Sum';
+    const colLabel = { facility: 'Facility', period: 'Period', year: 'Year', scope: 'Scope', utility_type: 'Utility_Type', egrid_subregion: 'eGRID', source_file: 'Source_File' };
+    const valLabel = { tco2e: 'Emissions_tCO2e', cost_usd: 'Cost_USD', mmbtu: 'Energy_MMBtu', quantity: 'Quantity' }[p.valField] || 'Emissions_tCO2e';
+    const rCol = colLabel[p.rowField] || 'Facility';
+    const cCol = colLabel[p.colField] || 'Scope';
+    const mScript = p.colField === 'none'
+      ? `// Power Query (M) — Group & Summarize by ${rCol}\nlet\n    Source = #"04_GHG_Emissions_Inventory",\n    Grouped = Table.Group(\n        Source,\n        {"${rCol}"},\n        {{"${p.aggField.toUpperCase()}_${valLabel}", each ${pqAgg}([${valLabel}]), type number}}\n    ),\n    Sorted = Table.Sort(Grouped, {{"${rCol}", Order.Ascending}})\nin\n    Sorted`
+      : `// Power Query (M) — Dynamic Pivot: Rows=${rCol}, Columns=${cCol}, Value=${valLabel}\nlet\n    Source = #"04_GHG_Emissions_Inventory",\n    Grouped = Table.Group(\n        Source,\n        {"${rCol}", "${cCol}"},\n        {{"Val", each ${pqAgg}([${valLabel}]), type number}}\n    ),\n    ColumnValues = List.Distinct(Grouped[${cCol}]),\n    Pivoted = Table.Pivot(Grouped, ColumnValues, "${cCol}", "Val", ${pqAgg})\nin\n    Pivoted`;
+    mCodeEl.textContent = mScript;
+  }
 }
 
 function renderAIView(ctx) {
@@ -1188,16 +1384,7 @@ function wireEvents() {
       state.facilityFilter = 'ALL';
       state.yearFilter = 'ALL';
 
-      // Sync Dataset, Year, Facility, and eGRID dropdowns
-      const dsSel = document.getElementById('dataset-select');
-      let customOpt = dsSel.querySelector('option[value="custom_upload"]');
-      if (!customOpt) {
-        customOpt = document.createElement('option');
-        customOpt.value = 'custom_upload';
-        dsSel.prepend(customOpt);
-      }
-      customOpt.textContent = `Uploaded: ${customOrg}`;
-      dsSel.value = 'custom_upload';
+      refreshWorkspaceDropdown('custom_upload');
 
       const yrSel = document.getElementById('year-filter');
       yrSel.innerHTML = `<option value="ALL" selected>All Years (${uploadedYears.join('–') || 'Uploaded'})</option>` +
@@ -1321,10 +1508,76 @@ function wireEvents() {
     if (e.dataTransfer.files?.length) handleFiles(e.dataTransfer.files);
   });
 
-  document.getElementById('btn-download-sample-csv').addEventListener('click', () => {
+  document.getElementById('btn-download-sample-csv')?.addEventListener('click', () => {
     const csv = generateSampleMessyCSV(state.dataset);
     downloadTextFile(`Sample_Messy_Utility_Bills_${state.datasetKey}.csv`, csv, 'text/csv;charset=utf-8');
     showToast('Downloaded sample messy utility CSV.');
+  });
+
+  // Save Workspace locally in browser
+  document.getElementById('btn-save-workspace')?.addEventListener('click', () => {
+    if (!state.rawRows.length) {
+      showToast('Upload data first before saving a workspace.');
+      return;
+    }
+    const saved = getSavedWorkspaces();
+    const id = `ws_${Date.now()}`;
+    const orgName = state.dataset?.orgName || 'Client Workspace';
+    saved[id] = {
+      orgName,
+      savedAt: new Date().toISOString(),
+      dataset: state.dataset,
+      rawRows: state.rawRows,
+      issues: state.issues,
+      projects: state.projects,
+      columnMapping: state.columnMapping,
+      egridOverride: state.egridOverride
+    };
+    try {
+      localStorage.setItem(SAVED_WS_KEY, JSON.stringify(saved));
+      state.datasetKey = `saved:${id}`;
+      refreshWorkspaceDropdown(`saved:${id}`);
+      showToast(`Saved "${orgName}" to this browser's workspaces.`);
+    } catch (err) {
+      showToast(`Could not save workspace (dataset may exceed browser storage): ${err.message}`);
+    }
+  });
+
+  // Pivot Table Controls & Exports
+  ['pivot-row-field', 'pivot-col-field', 'pivot-val-field', 'pivot-agg-field'].forEach(id => {
+    document.getElementById(id)?.addEventListener('change', () => renderPivotView(computeContext()));
+  });
+
+  document.getElementById('btn-export-pivot-csv')?.addEventListener('click', () => {
+    const p = buildPivotData(computeContext());
+    if (!p.rowCount) { showToast('Upload data first to export a pivot table.'); return; }
+    const hdr = [p.rowField, ...p.colKeys, ...(p.colField !== 'none' ? ['Row_Total'] : [])];
+    const lines = [hdr.join(',')];
+    p.matrix.forEach(r => {
+      const vals = [JSON.stringify(r.rowKey), ...p.colKeys.map(ck => Number(r.cells[ck].toFixed(4))), ...(p.colField !== 'none' ? [Number(r.rowTotal.toFixed(4))] : [])];
+      lines.push(vals.join(','));
+    });
+    downloadTextFile(`GridMetric_Pivot_${p.rowField}_by_${p.colField}.csv`, lines.join('\n'), 'text/csv;charset=utf-8');
+    showToast('Downloaded Pivot Table (.csv).');
+  });
+
+  document.getElementById('btn-export-pivot-xlsx')?.addEventListener('click', () => {
+    const p = buildPivotData(computeContext());
+    if (!p.rowCount) { showToast('Upload data first to export a pivot table.'); return; }
+    const aoa = [
+      [p.rowField.toUpperCase(), ...p.colKeys, ...(p.colField !== 'none' ? ['Row Total'] : [])],
+      ...p.matrix.map(r => [r.rowKey, ...p.colKeys.map(ck => Number(r.cells[ck].toFixed(4))), ...(p.colField !== 'none' ? [Number(r.rowTotal.toFixed(4))] : [])]),
+      ['Grand Total', ...p.colKeys.map(ck => Number(p.colTotals[ck].toFixed(4))), ...(p.colField !== 'none' ? [Number(p.grandTotal.toFixed(4))] : [])]
+    ];
+    const wb = window.XLSX.utils.book_new();
+    window.XLSX.utils.book_append_sheet(wb, window.XLSX.utils.aoa_to_sheet(aoa), 'Pivot_Summary');
+    window.XLSX.writeFile(wb, `GridMetric_Pivot_${p.rowField}_by_${p.colField}.xlsx`);
+    showToast('Downloaded Pivot Table (.xlsx).');
+  });
+
+  document.getElementById('btn-copy-pivot-m')?.addEventListener('click', async () => {
+    const code = document.getElementById('pivot-m-code')?.textContent || '';
+    try { await navigator.clipboard.writeText(code); showToast('Copied Pivot Power Query (M) formula.'); } catch { showToast('Select the code block to copy.'); }
   });
 
   // Reconciliation Actions (Event Delegation)
