@@ -7,7 +7,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="styles.css?v=20261211" />
+  <link rel="stylesheet" href="styles.css?v=20261211b" />
   <!-- Chart.js for interactive analytics -->
   <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.4/dist/chart.umd.min.js"></script>
   <!-- SheetJS for real .xlsx / .csv ingestion & multi-sheet Excel export -->
@@ -84,14 +84,15 @@
       <header class="topbar no-print">
         <div class="topbar-left">
           <h1 id="view-title">Step 1 — Upload &amp; Clean Data</h1>
-          <span class="org-pill" id="org-pill">Piedmont BioMaterials &amp; Ingredients</span>
+          <span class="org-pill" id="org-pill">New Workspace — Ready for Upload</span>
         </div>
         <div class="topbar-controls">
           <label class="control-group">
             <span>Dataset</span>
             <select id="dataset-select">
-              <option value="manufacturing">Piedmont BioMaterials (Manufacturing)</option>
-              <option value="healthcare">Mid-Atlantic Healthcare (Clinical)</option>
+              <option value="blank" selected>— Fresh Workspace (Start From Scratch) —</option>
+              <option value="manufacturing">Sample: Piedmont BioMaterials (Manufacturing)</option>
+              <option value="healthcare">Sample: Mid-Atlantic Healthcare (Clinical)</option>
             </select>
           </label>
           <label class="control-group">
@@ -214,9 +215,13 @@
             <div class="card-header">
               <div>
                 <h2>Map Your Uploaded Columns — <span id="mapper-filename" class="mono"></span></h2>
-                <p class="card-sub">We auto-matched your spreadsheet headers below. Adjust any dropdown if needed, then click <strong>Analyze Uploaded Data</strong>.</p>
+                <p class="card-sub">Pre-clean inspection: review detected structure &amp; sample rows below, adjust any dropdown if needed, then click <strong>Analyze Uploaded Data</strong>.</p>
               </div>
               <div class="btn-row">
+                <label class="control-group hidden" id="mapper-sheet-wrap">
+                  <span>Excel Sheet</span>
+                  <select id="mapper-sheet-select"></select>
+                </label>
                 <label class="control-group">
                   <span>Import Mode</span>
                   <select id="upload-mode-select">
@@ -230,6 +235,7 @@
                 </label>
               </div>
             </div>
+            <div class="formula-banner" id="mapper-diagnostic" style="margin-bottom:12px;"></div>
             <div class="mapper-grid" id="mapper-fields-grid"></div>
             <div class="table-scroll" style="margin-top:12px;" id="mapper-preview-table"></div>
             <div class="btn-row" style="margin-top:14px;justify-content:flex-end;">
@@ -247,10 +253,10 @@
                 </div>
               </div>
               <div class="dropzone" id="file-dropzone">
-                <input type="file" id="file-input" accept=".csv,.xlsx,.xls" multiple hidden />
+                <input type="file" id="file-input" accept=".csv,.xlsx,.xls,.tsv,.txt,.json" multiple hidden />
                 <div class="dropzone-icon">⬆</div>
-                <div class="dropzone-title">Drag &amp; drop CSV or Excel files here, or <button type="button" class="link-btn" id="btn-browse-files">browse files</button></div>
-                <div class="dropzone-hint">Your file stays 100% in your browser. Uploading opens the Column Mapper so any messy client layout works immediately.</div>
+                <div class="dropzone-title">Drag &amp; drop CSV, Excel, TSV, or JSON files here, or <button type="button" class="link-btn" id="btn-browse-files">browse files</button></div>
+                <div class="dropzone-hint">Supports long-format ledgers &amp; wide-format utility sheets (~50k–100k rows in-browser). Stays 100% private in your browser.</div>
               </div>
               <div class="ingested-files" id="ingested-files-list"></div>
             </div>
@@ -278,7 +284,7 @@
               </div>
               <div class="btn-row">
                 <button class="btn btn-emerald" id="btn-fix-all-issues">Auto-Resolve All Issues</button>
-                <button class="btn btn-outline" id="btn-reset-reconcile">Reset to Sample Data</button>
+                <button class="btn btn-outline" id="btn-reset-reconcile">Clear Workspace</button>
               </div>
             </div>
             <div class="table-scroll" id="reconcile-issues-table"></div>
@@ -619,6 +625,6 @@
   <!-- Toast notification -->
   <div class="toast hidden no-print" id="toast"></div>
 
-  <script type="module" src="js/app.js?v=20261211"></script>
+  <script type="module" src="js/app.js?v=20261211b"></script>
 </body>
 </html>

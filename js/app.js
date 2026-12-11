@@ -73,7 +73,64 @@ function showToast(msg) {
   showToast._timer = setTimeout(() => el.classList.add('hidden'), 3200);
 }
 
+function loadBlankWorkspace() {
+  state.datasetKey = 'blank';
+  state.dataset = {
+    id: 'blank',
+    orgName: 'New Workspace — Ready for Upload',
+    industry: 'Upload your CSV, Excel, TSV, or JSON data to begin',
+    reportingBoundary: 'No facilities uploaded yet',
+    facilities: [],
+    production: [],
+    intervalData: [],
+    projects: [],
+    egridDefault: 'USAVG'
+  };
+  state.rawRows = [];
+  state.issues = [];
+  state.cleanedRows = [];
+  state.projects = [];
+  state.egridOverride = 'USAVG';
+  state.facilityFilter = 'ALL';
+  state.yearFilter = 'ALL';
+  state.recPct = 0;
+  state.ghgMethod = 'location';
+  state.columnMapping = null;
+  state.chatHistory = [];
+  state.auditLog = [
+    createAuditEntry('Fresh Workspace Initialized', 'System', 'Started clean workspace with 0 pre-loaded records. Ready for client data upload.', 'System')
+  ];
+
+  const dsSel = document.getElementById('dataset-select');
+  const customOpt = dsSel?.querySelector('option[value="custom_upload"]');
+  if (customOpt) customOpt.remove();
+  if (dsSel) dsSel.value = 'blank';
+
+  document.getElementById('org-pill').textContent = state.dataset.orgName;
+  const facSel = document.getElementById('facility-filter');
+  facSel.innerHTML = '<option value="ALL">All Facilities (0)</option>';
+  facSel.value = 'ALL';
+
+  const yrSel = document.getElementById('year-filter');
+  if (yrSel) {
+    yrSel.innerHTML = '<option value="ALL" selected>All Years</option>';
+    yrSel.value = 'ALL';
+  }
+
+  document.getElementById('modal-facility-select').innerHTML = '<option value="Main Site">Main Site</option>';
+  document.getElementById('egrid-select').value = 'USAVG';
+  document.getElementById('rec-pct-slider').value = '0';
+  document.getElementById('rec-pct-label').textContent = '0%';
+  document.getElementById('ghg-method-select').value = 'location';
+
+  renderAll();
+}
+
 function loadDataset(key) {
+  if (key === 'blank') {
+    loadBlankWorkspace();
+    return;
+  }
   const src = datasets[key];
   if (!src) return;
   state.datasetKey = key;
@@ -1012,10 +1069,27 @@ function wireEvents() {
     { key: 'egrid_subregion', label: 'eGRID Region (optional)' }
   ];
 
-  const openColumnMapper = inspected => {
+    const openColumnMapper = inspected => {
     state.pendingUpload = inspected;
-    document.getElementById('mapper-filename').textContent = `${inspected.fileName} (${inspected.allRawRows.length} rows)`;
+    document.getElementById('mapper-filename').textContent = `${inspected.fileName} (${inspected.allRawRows.length} rows, ${inspected.fileSizeKb || 1} KB)`;
     document.getElementById('upload-org-name').value = inspected.fileName.replace(/\.[^.]+$/, '').replace(/[_-]+/g, ' ');
+
+    // Multi-sheet Excel selector
+    const sheetWrap = document.getElementById('mapper-sheet-wrap');
+    const sheetSel = document.getElementById('mapper-sheet-select');
+    if (sheetWrap && sheetSel && inspected.sheetNames && inspected.sheetNames.length > 1) {
+      sheetSel.innerHTML = inspected.sheetNames.map(s => `<option value="${escapeHtml(s)}" ${s === inspected.sheetName ? 'selected' : ''}>${escapeHtml(s)}</option>`).join('');
+      sheetWrap.classList.remove('hidden');
+    } else if (sheetWrap) {
+      sheetWrap.classList.add('hidden');
+    }
+
+    // Pre-clean diagnostic summary
+    const diagEl = document.getElementById('mapper-diagnostic');
+    if (diagEl && inspected.diagnostic) {
+      const d = inspected.diagnostic;
+      diagEl.innerHTML = `<strong>Pre-Clean Inspection:</strong> ${d.rowCount.toLocaleString()} rows × ${d.colCount} columns • Layout: <strong>${escapeHtml(d.detectedLayout)}</strong> • Auto-matched ${d.matchedCols} key columns • ${d.blankCells} blank/N/A cells detected (nothing modified yet).`;
+    }
 
     const optHtml = '<option value="">— Not in file (use default) —</option>' +
       inspected.headers.map(h => `<option value="${escapeHtml(h)}">${escapeHtml(h)}</option>`).join('');
@@ -1152,18 +1226,25 @@ function wireEvents() {
     }
 
     state.issues = detectDataQualityIssues(state.rawRows, state.dataset.facilities);
-    // Auto-clean detected anomalies immediately on upload so charts/trends reflect clean data right away
-    state.issues.forEach(i => {
-      i.resolved = true;
-      i.resolutionMode = 'apply';
-      i.resolutionNote = i.proposedFix;
-    });
     state.pendingUpload = null;
     mapperCard.classList.add('hidden');
     fileInput.value = '';
-    showToast(`Analyzed ${parsedRows.length} uploaded records — ${state.issues.length} anomalies auto-cleaned.`);
+    showToast(`Analyzed ${parsedRows.length} uploaded records — ${state.issues.length} anomalies flagged in Reconciliation Queue.`);
     renderAll();
   });
+
+  const sheetSel = document.getElementById('mapper-sheet-select');
+  if (sheetSel) {
+    sheetSel.addEventListener('change', async e => {
+      if (!state.pendingUpload?.file) return;
+      try {
+        const reInspected = await inspectUploadedFile(state.pendingUpload.file, e.target.value);
+        openColumnMapper(reInspected);
+      } catch (err) {
+        showToast(`Could not switch sheet: ${err.message}`);
+      }
+    });
+  }
 
   // AI Analyst Controls
   const providerSel = document.getElementById('ai-provider-select');
@@ -1301,8 +1382,8 @@ function wireEvents() {
   });
 
   document.getElementById('btn-reset-reconcile').addEventListener('click', () => {
-    loadDataset(state.datasetKey);
-    showToast('Reset dataset to raw un-reconciled state.');
+    loadBlankWorkspace();
+    showToast('Workspace cleared — ready for fresh data upload.');
   });
 
   // Power Query Studio interactions
@@ -1425,6 +1506,6 @@ function wireEvents() {
   });
 }
 
-// Boot
+// Boot clean from scratch (zero pre-loaded data)
 wireEvents();
-loadDataset('manufacturing');
+loadBlankWorkspace();

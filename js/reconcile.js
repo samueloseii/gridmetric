@@ -338,22 +338,62 @@ export function autoSuggestMapping(headers) {
  * Inspect an uploaded CSV or Excel file and return headers, preview rows,
  * full raw rows, and auto-suggested column mapping.
  */
-export async function inspectUploadedFile(file) {
-  const buf = await file.arrayBuffer();
-  const wb = window.XLSX.read(buf, { type: 'array', cellDates: true });
-  const firstSheet = wb.Sheets[wb.SheetNames[0]];
-  const rawRows = window.XLSX.utils.sheet_to_json(firstSheet, { defval: '' });
-  // Filter out completely blank rows
-  const jsonRows = rawRows.filter(r => Object.values(r).some(v => String(v ?? '').trim() !== ''));
+export async function inspectUploadedFile(file, targetSheetName = null) {
+  let jsonRows = [];
+  let sheetNames = ['Sheet1'];
+  let activeSheet = 'Sheet1';
+
+  if (/\.json$/i.test(file.name)) {
+    const text = await file.text();
+    const parsed = JSON.parse(text);
+    const arr = Array.isArray(parsed)
+      ? parsed
+      : (Array.isArray(parsed?.data) ? parsed.data : (Array.isArray(parsed?.rows) ? parsed.rows : []));
+    jsonRows = arr.filter(r => r && typeof r === 'object' && Object.values(r).some(v => String(v ?? '').trim() !== ''));
+    sheetNames = ['JSON'];
+    activeSheet = 'JSON';
+  } else {
+    const buf = await file.arrayBuffer();
+    const wb = window.XLSX.read(buf, { type: 'array', cellDates: true });
+    sheetNames = wb.SheetNames || ['Sheet1'];
+    activeSheet = (targetSheetName && sheetNames.includes(targetSheetName)) ? targetSheetName : sheetNames[0];
+    const sheet = wb.Sheets[activeSheet];
+    const rawRows = window.XLSX.utils.sheet_to_json(sheet, { defval: '' });
+    jsonRows = rawRows.filter(r => Object.values(r).some(v => String(v ?? '').trim() !== ''));
+  }
+
   const headers = jsonRows.length ? Object.keys(jsonRows[0]).filter(h => !h.startsWith('__EMPTY')) : [];
+  const suggestedMapping = autoSuggestMapping(headers);
+
+  // Pre-clean diagnostic profile
+  let blankCells = 0;
+  jsonRows.forEach(r => headers.forEach(h => {
+    const v = r[h];
+    if (v === '' || v === null || v === undefined || String(v).trim().toLowerCase() === 'n/a') blankCells++;
+  }));
+  const wideHits = headers.filter(h => /elec|kwh|mwh|natural.?gas|therm|ccf|diesel|propane|gasoline|water|landfill|waste|recycl|freight|air.?travel/i.test(h)).length;
+  const detectedLayout = (!suggestedMapping.utility_type || !suggestedMapping.quantity) && wideHits >= 2
+    ? 'Wide-format (auto-unpivot supported)'
+    : 'Standard utility ledger';
+
   return {
+    file,
     fileName: file.name,
-    sheetName: wb.SheetNames[0],
+    fileSizeKb: Math.max(1, Math.round((file.size || 0) / 1024)),
+    sheetName: activeSheet,
+    sheetNames,
     headers,
     sampleRows: jsonRows.slice(0, 5),
     allRawRows: jsonRows,
     rawJsonRows: jsonRows,
-    suggestedMapping: autoSuggestMapping(headers)
+    suggestedMapping,
+    diagnostic: {
+      rowCount: jsonRows.length,
+      colCount: headers.length,
+      blankCells,
+      detectedLayout,
+      matchedCols: Object.values(suggestedMapping).filter(Boolean).length
+    }
   };
 }
 
